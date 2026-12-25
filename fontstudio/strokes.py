@@ -1,0 +1,201 @@
+"""Stroke -> outline conversion, pressure model and small geometry helpers.
+
+All coordinates are normalised to the em square: x and y in [0, 1], y pointing
+UP (font convention).  Front-end canvas coordinates (y down) are flipped by the
+browser before they are sent to the API.
+"""
+from __future__ import annotations
+
+import math
+
+CAP_SEGMENTS = 6
+MIN_PRESSURE_FACTOR = 0.38
+MAX_PRESSURE_FACTOR = 1.45
+
+
+def clamp(v, lo, hi):
+    return lo if v < lo else hi if v > hi else v
+
+
+def pressure_factor(p: float) -> float:
+    """Map raw pressure [0,1] to a stroke-width multiplier.
+
+    A mouse / finger event usually reports 0.5, which maps to 1.0.
+    Apple Pencil, S-Pen and Wacom pens report real pressure in [0,1].
+    """
+    return clamp(0.55 + 0.9 * clamp(p, 0.0, 1.0), MIN_PRESSURE_FACTOR, MAX_PRESSURE_FACTOR)
+
+
+def signed_area(poly) -> float:
+    a = 0.0
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i][0], poly[i][1]
+        x2, y2 = poly[(i + 1) % n][0], poly[(i + 1) % n][1]
+        a += x1 * y2 - x2 * y1
+    return a * 0.5
+
+
+def _clean_points(points, default_pressure=0.5):
+    out = []
+    for p in points or []:
+        if len(p) >= 2:
+            x = float(p[0])
+            y = float(p[1])
+            pr = float(p[2]) if len(p) > 2 and p[2] is not None else default_pressure
+            out.append((x, y, clamp(pr, 0.0, 1.0)))
+    return out
+
+
+def stroke_to_polygon(stroke: dict) -> list[list[float]] | None:
+    """Convert one pressure-aware stroke into a closed outline polygon.
+
+    The outline is a variable-width ribbon: every sample gets a half-width
+    proportional to its pressure, joined with round caps.  The result is
+    oriented clockwise (negative signed area) so it is ready for TrueType.
+    """
+    pts = _clean_points(stroke.get("points"))
+    base = float(stroke.get("width", 0.07) or 0.07)
+    if not pts:
+        return None
+
+    if len(pts) == 1:
+        x, y, pr = pts[0]
+        hw = 0.5 * base * pressure_factor(pr)
+        poly = []
+        for k in range(20):
+            ang = -2 * math.pi * k / 20
+            poly.append([x + hw * math.cos(ang), y + hw * math.sin(ang)])
+        return poly
+
+    n = len(pts)
+    left, right = [], []
+    angles = []
+    for i, (x, y, pr) in enumerate(pts):
+        if i == 0:
+            dx, dy = pts[1][0] - x, pts[1][1] - y
+        elif i == n - 1:
+            dx, dy = x - pts[i - 1][0], y - pts[i - 1][1]
+        else:
+            dx, dy = pts[i + 1][0] - pts[i - 1][0], pts[i + 1][1] - pts[i - 1][1]
+        ln = math.hypot(dx, dy)
+        if ln < 1e-9:
+            dx, dy, ln = 0.0, 1.0, 1.0
+        tx, ty = dx / ln, dy / ln
+        nx, ny = -ty, tx
+        hw = 0.5 * base * pressure_factor(pr)
+        left.append([x + nx * hw, y + ny * hw])
+        right.append([x - nx * hw, y - ny * hw])
+        angles.append(math.atan2(ny, nx))
+
+    poly = [list(p) for p in left]
+
+    # end cap: sweep clockwise from +normal to -normal (passes through tangent)
+    a_end = angles[-1]
+    ex, ey, ep = pts[-1]
+    hw_end = 0.5 * base * pressure_factor(ep)
+    for k in range(1, CAP_SEGMENTS):
+        ang = a_end - math.pi * k / CAP_SEGMENTS
+        poly.append([ex + hw_end * math.cos(ang), ey + hw_end * math.sin(ang)])
+
+    poly.extend([list(p) for p in reversed(right)])
+
+    # start cap: start at -normal, sweep clockwise through -tangent back to +normal
+    a_start = angles[0]
+    sx, sy, sp = pts[0]
+    hw_start = 0.5 * base * pressure_factor(sp)
+    for k in range(1, CAP_SEGMENTS):
+        ang = a_start - math.pi - math.pi * k / CAP_SEGMENTS
+        poly.append([sx + hw_start * math.cos(ang), sy + hw_start * math.sin(ang)])
+
+    if signed_area(poly) > 0:
+        poly.reverse()
+    return poly
+
+
+def contours_from_strokes(strokes: list[dict]) -> list[list[list[float]]]:
+    out = []
+    for s in strokes or []:
+        try:
+            poly = stroke_to_polygon(s)
+        except Exception:
+            poly = None
+        if poly and len(poly) >= 3:
+            out.append(poly)
+    return out
+
+
+def bounds(contours: list) -> tuple[float, float, float, float] | None:
+    xs, ys = [], []
+    for c in contours or []:
+        for pt in c:
+            xs.append(pt[0])
+            ys.append(pt[1])
+    if not xs:
+        return None
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def translate_contours(contours, dx, dy):
+    return [[[p[0] + dx, p[1] + dy] for p in c] for c in contours]
+
+
+def scale_contours(contours, sx, sy, cx=0.5, cy=0.5):
+    return [[[cx + (p[0] - cx) * sx, cy + (p[1] - cy) * sy] for p in c] for c in contours]
+
+
+def fit_contours_to_box(contours, box, padding=0.0):
+    """Uniformly scale+centre contours so that their bbox fits inside box.
+
+    box = (x0, y0, x1, y1) in normalised coords.
+    """
+    b = bounds(contours)
+    if not b:
+        return []
+    x0, y0, x1, y1 = b
+    w, h = max(x1 - x0, 1e-6), max(y1 - y0, 1e-6)
+    bx0, by0, bx1, by1 = box
+    bx0 += padding
+    by0 += padding
+    bx1 -= padding
+    by1 -= padding
+    bw, bh = max(bx1 - bx0, 1e-6), max(by1 - by0, 1e-6)
+    s = min(bw / w, bh / h)
+    ox = bx0 + (bw - w * s) / 2 - x0 * s
+    oy = by0 + (bh - h * s) / 2 - y0 * s
+    return [[[p[0] * s + ox, p[1] * s + oy] for p in c] for c in contours]
+
+
+def apply_variant_transform(contours, tr: dict | None):
+    """Apply user fine-tuning transform: scale, rotate (deg), translate."""
+    if not tr or not contours:
+        return contours
+    sx = float(tr.get("sx", 1.0) or 1.0)
+    sy = float(tr.get("sy", 1.0) or 1.0)
+    dx = float(tr.get("dx", 0.0) or 0.0)
+    dy = float(tr.get("dy", 0.0) or 0.0)
+    rot = math.radians(float(tr.get("rot", 0.0) or 0.0))
+    if abs(sx - 1) < 1e-9 and abs(sy - 1) < 1e-9 and abs(dx) < 1e-9 and abs(dy) < 1e-9 and abs(rot) < 1e-9:
+        return contours
+    c, s = math.cos(rot), math.sin(rot)
+    out = []
+    for contour in contours:
+        nc = []
+        for x, y in contour:
+            x = (x - 0.5) * sx
+            y = (y - 0.5) * sy
+            xr = x * c - y * s
+            yr = x * s + y * c
+            nc.append([xr + 0.5 + dx, yr + 0.5 + dy])
+        out.append(nc)
+    return out
+
+
+def variant_contours(variant: dict, with_transform: bool = True):
+    """Return true outline contours for a variant (hand strokes or stored contours)."""
+    contours = variant.get("contours") or []
+    if not contours and variant.get("strokes"):
+        contours = contours_from_strokes(variant["strokes"])
+    if with_transform:
+        contours = apply_variant_transform(contours, variant.get("transform"))
+    return contours

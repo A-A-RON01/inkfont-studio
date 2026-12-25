@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#c4432b">
+  <meta name="description" content="InkFont Studio — 把亲手写的字变成可安装的电脑字体：压感手写、照片识别、部首推广、多字形变体、AI 补全接口。">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="InkFont">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/favicon.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <title>InkFont Studio · 手写字体工坊</title>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar">
+    <div class="brand-row">
+      <div class="brand">
+        <div class="brand-seal" aria-hidden="true">字</div>
+        <div class="brand-text">
+          <h1>InkFont Studio</h1>
+          <p>手写字体工坊</p>
+        </div>
+      </div>
+      <div class="project-box">
+        <label for="projectSelect">当前项目</label>
+        <div class="project-row">
+          <select id="projectSelect" aria-label="当前项目"></select>
+          <button id="newProjectBtn" class="btn ghost small" title="新建项目">＋</button>
+        </div>
+      </div>
+    </div>
+
+    <nav class="nav" id="nav" aria-label="工作流程">
+      <button class="nav-item active" data-tab="write">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-1 10-10-3-3L5 16z"/><path d="M14 6l3 3"/></svg>
+        <span class="nav-label">手写</span><small>压感书写</small>
+      </button>
+      <button class="nav-item" data-tab="photo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg>
+        <span class="nav-label">照片识别</span><small>纸稿扫描</small>
+      </button>
+      <button class="nav-item" data-tab="radical">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><path d="M17.5 14v7M14 17.5h7"/></svg>
+        <span class="nav-label">部件推广</span><small>少量写→全字库</small>
+      </button>
+      <button class="nav-item" data-tab="ai">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/></svg>
+        <span class="nav-label">AI 补全</span><small>可接外部模型</small>
+      </button>
+      <button class="nav-item" data-tab="tune">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M18.5 7H20M4 17h1.5M11 17h9"/><circle cx="15.5" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg>
+        <span class="nav-label">微调管理</span><small>缩放 / 位置 / 变体</small>
+      </button>
+      <button class="nav-item" data-tab="export">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+        <span class="nav-label">导出字体</span><small>TTF / WOFF</small>
+      </button>
+    </nav>
+
+    <div class="side-meta">
+      <div class="coverage">
+        <div class="coverage-head"><span>项目进度</span><b id="sideTotal">0 字</b></div>
+        <div class="bar"><i id="sideHandBar"></i></div>
+        <div class="legend"><span><i class="dot hand"></i>手写/照片/AI <b id="sideHand">0</b></span><span><i class="dot auto"></i>部件合成 <b id="sideAuto">0</b></span></div>
+        <div class="coverage-foot">共 <b id="sideVariants">0</b> 个字形变体</div>
+      </div>
+      <div class="meta-lines">
+        <div>IDS 库 <span id="metaIds">加载中…</span></div>
+        <div>AI 端点 <span id="metaAi">…</span></div>
+        <div>系统回退字体 <span id="metaFallback">…</span></div>
+      </div>
+    </div>
+  </aside>
+
+  <main class="content">
+    <!-- ============================== WRITE ============================== -->
+    <section id="view-write" class="view active">
+      <header class="view-head">
+        <p class="eyebrow">STEP 01 · 手写捕捉</p>
+        <h2>在米字格里写下你的字形</h2>
+        <p class="lead">支持鼠标、手指、Wacom 数位板、Apple Pencil 与安卓触控笔：压感逐点写进笔画粗细，笔顺与方向也会被记录。</p>
+      </header>
+
+      <div class="grid-2 write-grid">
+        <div class="card canvas-card">
+          <div class="canvas-top">
+            <div class="target-wrap">
+              <span class="micro-label">当前书写</span>
+              <div class="target-char" id="writeTargetChar">永</div>
+            </div>
+            <div class="write-meta">
+              <span class="pill" id="writeQueuePos">第 1 / 1 字</span>
+              <div class="pos-row">
+                <label for="writePosition">部件位置</label>
+                <select id="writePosition"></select>
+              </div>
+              <p class="hint" id="writePositionHint">写单字时保持「通用」；写部首/部件时选择它在合体字里的位置。</p>
+            </div>
+          </div>
+
+          <div class="canvas-shell">
+            <canvas id="writeCanvas" width="900" height="900" aria-label="手写画布"></canvas>
+            <div class="pen-badge" id="penBadge">等待输入 · 鼠标</div>
+            <div class="pressure-meter" title="当前压感值">
+              <div class="pressure-track"><i id="pressureFill"></i></div>
+              <span id="pressureValue">0.50</span>
+            </div>
+          </div>
+
+          <div class="canvas-tools">
+            <div class="tool-group grow">
+              <label for="widthSlider">基础笔宽 <output id="widthVal">0.070</output></label>
+              <input id="widthSlider" type="range" min="0.02" max="0.16" step="0.005" value="0.07">
+            </div>
+            <label class="switch" title="关闭后所有采样点按 0.5 压力计算">
+              <input id="pressureToggle" type="checkbox" checked>
+              <span class="slider"></span>
+              <span>压感</span>
+            </label>
+            <label class="check">
+              <input id="orderToggle" type="checkbox" checked>
+              <span>显示笔顺方向</span>
+            </label>
+          </div>
+
+          <div class="canvas-actions">
+            <button id="undoStrokeBtn" class="btn ghost" title="撤销最后一笔 (Ctrl+Z)">↶ 撤销</button>
+            <button id="clearCanvasBtn" class="btn ghost">清空</button>
+            <button id="saveGlyphBtn" class="btn primary">保存字形 <span class="kbd">Ctrl+↵</span></button>
+          </div>
+        </div>
+
+        <div class="side-col">
+          <div class="card">
+            <div class="card-head"><h3>书写队列</h3><span class="badge" id="queueCount">0</span></div>
+            <div class="add-row">
+              <input id="queueInput" maxlength="200" placeholder="输入多个字，如：永 好 学 A 1">
+              <button id="queueAddBtn" class="btn ghost small">添加</button>
+            </div>
+            <div id="queueChips" class="chips"></div>
+            <div class="queue-nav">
+              <button id="prevCharBtn" class="btn ghost small">← 上一个</button>
+              <button id="nextCharBtn" class="btn ghost small">下一个 →</button>
+              <button id="clearQueueBtn" class="btn text small">重置队列</button>
+            </div>
+            <div class="divider"></div>
+            <p class="micro-label">常用部首 · 点击快速切换（自动建议位置）</p>
+            <div id="radicalQuick" class="chips small"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h3>「<span id="currentSavedChar">永</span>」已保存字形</h3><span class="badge" id="currentVariantCount">0</span></div>
+            <div id="currentVariants" class="variant-strip"></div>
+            <p class="hint" id="currentHint">还没有保存的字形，写完点击「保存字形」。</p>
+            <div class="row gap">
+              <button id="gotoTuneBtn" class="btn ghost small">去微调 / 管理 →</button>
+              <button id="gotoRadicalBtn" class="btn ghost small">看部件拆解 →</button>
+            </div>
+          </div>
+
+          <div class="card tip-card">
+            <h3>小提示</h3>
+            <ul class="tips">
+              <li>先写偏旁：<b>氵</b>（左部）、<b>艹</b>（上部）、<b>亻</b>（左部），再到「部件推广」一键合成几千字。</li>
+              <li>同一个字可以用不同位置、不同形态写多遍，导出时就会成为多个字形变体。</li>
+              <li>Apple Pencil / S Pen / Wacom 通过浏览器 Pointer Events 上报压力；手指和鼠标按 0.5 处理。</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== PHOTO ============================== -->
+    <section id="view-photo" class="view">
+      <header class="view-head">
+        <p class="eyebrow">STEP 02 · 照片识别</p>
+        <h2>导入纸稿照片，自动切字并描摹成矢量</h2>
+        <p class="lead">把写好的一页字拍下来上传：网格或自动连通域切分，按模板或本地 OCR 预填字符，逐格校对后导入为字形。每个字格可标记部件位置。</p>
+      </header>
+
+      <div class="grid-2 photo-grid">
+        <div class="card">
+          <div class="card-head"><h3>1 · 上传字迹照片</h3><span class="pill">JPG / PNG / WEBP</span></div>
+          <div id="photoDrop" class="dropzone" tabindex="0" role="button">
+            <input type="file" id="photoInput" accept="image/*" hidden>
+            <div class="drop-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg>
+            </div>
+            <p><b>点击或拖拽照片到这里</b></p>
+            <p class="hint">白纸黑字、光线均匀、每格一字，识别效果最好；大图会自动缩略显示。</p>
+          </div>
+          <div id="photoStageWrap" class="photo-stage hidden">
+            <canvas id="photoStage"></canvas>
+            <div class="stage-toolbar">
+              <button id="photoChangeBtn" class="btn ghost small">更换照片</button>
+              <span id="photoDims" class="pill"></span>
+              <span class="hint">点击方框可定位到字格</span>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+          <div class="field">
+            <label>切分方式</label>
+            <div class="segmented" id="photoMode">
+              <button data-mode="auto" class="active">自动切分</button>
+              <button data-mode="grid">网格切分</button>
+            </div>
+          </div>
+          <div id="gridFields" class="inline-fields hidden">
+            <div class="field"><label for="photoRows">行数</label><input id="photoRows" type="number" min="1" max="30" value="2"></div>
+            <div class="field"><label for="photoCols">列数</label><input id="photoCols" type="number" min="1" max="30" value="5"></div>
+          </div>
+          <div class="field">
+            <label for="photoTemplate">按顺序预填字符（可选）</label>
+            <input id="photoTemplate" placeholder="例如：永和九年岁在癸丑 —— 与切出的格子从左到右、从上到下对应">
+          </div>
+          <label class="check">
+            <input id="photoOcr" type="checkbox">
+            <span>用本地 Tesseract OCR 预识别未填写的格子（需安装 tesseract；中文手写识别率有限）</span>
+          </label>
+          <button id="segmentBtn" class="btn primary block" disabled>开始切字</button>
+          <p class="hint" id="photoEngineHint"></p>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>2 · 核对字符并导入</h3><span class="badge" id="tileCount">0 个</span></div>
+          <p class="hint">逐个检查切出的字格：可修改字符、标记部件位置、取消勾选不需要的格子。未填字符的格子不会导入。</p>
+          <div class="tile-tools">
+            <label class="check"><input id="tileSelectAll" type="checkbox" checked><span>全选</span></label>
+            <select id="tileBulkPosition" aria-label="统一设置位置"></select>
+            <button id="tileClearChars" class="btn text small">清空字符</button>
+          </div>
+          <div id="tileGrid" class="tile-grid empty-state">上传照片并点击「开始切字」后，这里会出现可编辑的字格。</div>
+          <button id="photoImportBtn" class="btn primary block" disabled>导入选中字形</button>
+          <p class="hint" id="photoImportHint"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== RADICAL ============================== -->
+    <section id="view-radical" class="view">
+      <header class="view-head">
+        <p class="eyebrow">STEP 03 · 部件推广</p>
+        <h2>写少量部首，按 IDS 结构推广到整个字库</h2>
+        <p class="lead">系统把汉字拆成 IDS 结构树（如 好 = ⿰女 子、花 = ⿱艹 化），按每个部件所在位置（左、右、上、下、内、包围…）挑选对应形态的部件并缩放拼合。同一个部件在不同位置可以写不同的字形。</p>
+      </header>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h3>1 · 选择推广范围</h3><span class="pill" id="idsStatusPill">IDS</span></div>
+          <div class="radio-cards" id="synthScope">
+            <label><input type="radio" name="synthScope" value="charset" checked><span><b>整份字表</b><small>按字符集批量推广，例如 GB2312</small></span></label>
+            <label><input type="radio" name="synthScope" value="custom"><span><b>指定字符</b><small>只推广你输入的字</small></span></label>
+          </div>
+          <div id="synthCharsetWrap" class="field">
+            <label for="synthCharset">字符集</label>
+            <select id="synthCharset"></select>
+            <p class="hint" id="synthCharsetHint"></p>
+          </div>
+          <div id="synthCustomWrap" class="field hidden">
+            <label for="synthCustom">要推广的字</label>
+            <textarea id="synthCustom" rows="3" placeholder="例如：好明林李语晴A1"></textarea>
+          </div>
+          <label class="check">
+            <input id="synthAllowSystem" type="checkbox">
+            <span>缺部件时借用系统字体补齐（混合模式，生成 hybrid 字形）</span>
+          </label>
+          <button id="synthRunBtn" class="btn primary block">开始部件推广</button>
+          <p class="hint">推广只生成「自动」字形，不会覆盖手写/照片/AI 字形；重复运行会刷新自动字形。大型字表可能需要几秒到几十秒。</p>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>2 · 拆解检查</h3><span class="pill">IDS explain</span></div>
+          <div class="add-row">
+            <input id="explainInput" maxlength="2" placeholder="输入一个字，如：好">
+            <button id="explainBtn" class="btn ghost small">拆解检查</button>
+          </div>
+          <div id="explainResult" class="explain-result empty-state">输入汉字，查看它的 IDS 拆解树和每个部件当前有没有对应位置的字形。</div>
+          <div class="divider"></div>
+          <div class="card-head"><h3>项目中的可用部件</h3><span class="badge" id="componentCount">0</span></div>
+          <div id="componentLib" class="chips small"><span class="hint">还没有字形。</span></div>
+        </div>
+      </div>
+
+      <div class="card result-card hidden" id="synthResultCard">
+        <div class="card-head"><h3>推广结果</h3><button id="synthResultClose" class="btn text small">收起</button></div>
+        <div id="synthResultBody"></div>
+      </div>
+    </section>
+
+    <!-- ============================== AI ============================== -->
+    <section id="view-ai" class="view">
+      <header class="view-head">
+        <p class="eyebrow">STEP 04 · AI 补全</p>
+        <h2>接入外部字形生成模型，按你的风格补全未写的字</h2>
+        <p class="lead">InkFont Studio 不内置大模型。这里提供一个可插拔的 HTTP 适配器：把你的手写字形轮廓作为风格参考发给模型，返回的 PNG 会被自动阈值化、描摹成矢量并保存为 AI 字形。</p>
+      </header>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h3>补全字符</h3><span class="pill" id="aiStatusPill">状态</span></div>
+          <div id="aiStatusBox" class="status-box">正在读取 AI 配置…</div>
+          <div class="field">
+            <label for="aiChars">要补全的字符</label>
+            <textarea id="aiChars" rows="4" placeholder="例如：晴 清 情 请 青（一次最多 200 字）"></textarea>
+          </div>
+          <button id="aiRunBtn" class="btn primary block">调用 AI 补全</button>
+          <div id="aiResult" class="result-line"></div>
+          <p class="hint">未配置端点时按钮会直接给出提示；你也可以先用「部件推广」做离线结构补全。</p>
+        </div>
+
+        <div class="card">
+          <h3>如何接入</h3>
+          <p>设置环境变量后重启 InkFont Studio：</p>
+          <pre class="code">INKFONT_AI_BASE_URL=http://127.0.0.1:8188
+INKFONT_AI_API_KEY=...   # 可选
+INKFONT_AI_MODEL=...     # 可选
+python server.py</pre>
+          <p>适配器会向你配置的端点发送 <code>POST /complete</code>：</p>
+          <pre class="code">{
+  "task": "glyph_style_transfer",
+  "chars": ["晴", "清"],
+  "style_refs": [
+    {"char": "明", "contours": [[[x, y], ...]]}
+  ],
+  "canvas": 512,
+  "format": "png_base64"
+}</pre>
+          <p>端点返回以下任一格式即可（白底黑字 PNG 的 base64）：</p>
+          <pre class="code">{"glyphs": {"晴": "&lt;base64 png&gt;"}}
+// 或
+{"images": [{"char": "晴", "image_base64": "..."}]}</pre>
+          <p class="hint">可对接本地 ComfyUI / 自训练字形模型，或任意云端模型网关。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== TUNE ============================== -->
+    <section id="view-tune" class="view">
+      <header class="view-head">
+        <p class="eyebrow">STEP 05 · 微调管理</p>
+        <h2>逐字微调变换、位置标签和笔画方向</h2>
+        <p class="lead">缩放、位移、旋转会写入字形变体的变换参数而不破坏原始笔画；同一个字的所有变体会在「导出」时一起打包。手写变体还能查看笔顺并反转单笔方向。</p>
+      </header>
+
+      <div class="tune-layout">
+        <div class="card tune-list-card">
+          <div class="card-head"><h3>字形列表</h3><span class="badge" id="tuneGlyphCount">0</span></div>
+          <input id="tuneSearch" maxlength="3" placeholder="搜索字符…">
+          <div class="filter-chips" id="tuneFilters">
+            <button data-f="all" class="active">全部</button>
+            <button data-f="manual">手写/照片/AI</button>
+            <button data-f="auto">部件合成</button>
+          </div>
+          <div id="tuneCharList" class="char-grid empty-state">项目里还没有字形。</div>
+        </div>
+
+        <div class="card tune-editor-card">
+          <div class="card-head"><h3>微调「<span id="tuneCharTitle">–</span>」</h3><span class="badge" id="tuneVariantBadge">—</span></div>
+          <div id="tuneVariants" class="variant-tabs"></div>
+          <div class="tune-stage-wrap">
+            <div class="tune-stage"><canvas id="tuneCanvas" width="800" height="800"></canvas></div>
+            <div class="tune-fields">
+              <div class="field-row"><label for="tuneSx">水平缩放 <output id="tuneSxVal">1.00</output></label><input id="tuneSx" type="range" min="0.5" max="1.8" step="0.01" value="1"></div>
+              <div class="field-row"><label for="tuneSy">垂直缩放 <output id="tuneSyVal">1.00</output></label><input id="tuneSy" type="range" min="0.5" max="1.8" step="0.01" value="1"></div>
+              <div class="field-row"><label for="tuneDx">水平位移 <output id="tuneDxVal">0.00</output></label><input id="tuneDx" type="range" min="-0.3" max="0.3" step="0.005" value="0"></div>
+              <div class="field-row"><label for="tuneDy">垂直位移 <output id="tuneDyVal">0.00</output></label><input id="tuneDy" type="range" min="-0.3" max="0.3" step="0.005" value="0"></div>
+              <div class="field-row"><label for="tuneRot">旋转 <output id="tuneRotVal">0°</output></label><input id="tuneRot" type="range" min="-30" max="30" step="0.5" value="0"></div>
+              <div class="field"><label for="tunePosition">部件位置</label><select id="tunePosition"></select></div>
+              <div class="field"><label for="tuneNote">备注</label><input id="tuneNote" maxlength="60" placeholder="例如：第二版手写 / 左部专用"></div>
+              <div class="tune-actions">
+                <button id="tuneResetBtn" class="btn ghost small">重置变换</button>
+                <button id="tuneSaveBtn" class="btn primary">保存微调</button>
+                <button id="tuneDeleteBtn" class="btn danger ghost small">删除字形</button>
+              </div>
+            </div>
+          </div>
+          <div id="tuneStrokesPanel" class="strokes-panel hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== EXPORT ============================== -->
+    <section id="view-export" class="view">
+      <header class="view-head">
+        <p class="eyebrow">STEP 06 · 导出字体</p>
+        <h2>打包成可安装的 TTF / WOFF 字体</h2>
+        <p class="lead">按字表逐字收集你的字形：手写 / 照片 / AI 变体优先，其次是部件推广字形，最后才用系统字体回退补齐。每个字的所有变体会一起打包，并写入 OpenType 多字形特性。</p>
+      </header>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h3>1 · 字体设置</h3><span class="pill">OpenType</span></div>
+          <div class="inline-fields">
+            <div class="field grow"><label for="exportFamily">字体家族名</label><input id="exportFamily" maxlength="48" value="InkFont"></div>
+            <div class="field"><label for="exportStyle">样式名</label><input id="exportStyle" maxlength="24" value="Regular"></div>
+          </div>
+          <div class="field">
+            <label for="exportCharset">字库范围</label>
+            <select id="exportCharset"></select>
+            <p class="hint" id="exportCharsetHint"></p>
+          </div>
+          <div class="field hidden" id="exportCustomWrap">
+            <label for="exportCustom">自定义字符</label>
+            <textarea id="exportCustom" rows="3" placeholder="输入要打包的字符，如：永好A1"></textarea>
+          </div>
+          <div class="field-row">
+            <label for="exportVariants">每字最多打包字形数 <output id="exportVariantsVal">3</output></label>
+            <input id="exportVariants" type="range" min="1" max="6" step="1" value="3">
+          </div>
+          <label class="check">
+            <input id="exportFallback" type="checkbox" checked>
+            <span>缺少字形时用系统字体回退补齐（混合模式，含自动合成）</span>
+          </label>
+          <button id="buildBtn" class="btn primary block">生成字体</button>
+          <p class="hint">多字形会写入 OpenType <code>rand</code>（随机候选）与 <code>calt</code>（相邻相同字循环轮换）特性。不同排版引擎对 <code>rand</code> 支持不一，<code>calt</code> 在主流浏览器中稳定生效。</p>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>2 · 下载与预览</h3><span class="pill" id="fontMetaPill">等待生成</span></div>
+          <div id="exportResult" class="empty-state">还没有生成字体。设置好参数后点击「生成字体」。</div>
+          <div id="exportPreviewWrap" class="hidden">
+            <div class="field">
+              <label for="exportPreviewText">实时预览（使用刚生成的字体渲染）</label>
+              <textarea id="exportPreviewText" rows="2">我的字体 InkFont 2026 手写字</textarea>
+            </div>
+            <div id="exportPreview" class="font-preview">我的字体 InkFont 2026 手写字</div>
+            <p class="hint">在预览里连续输入相同的字可观察相邻变体轮换；安装了字体后在系统/网页里输入文本也会生效。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toastHost" class="toast-host" aria-live="polite"></div>
+
+<div id="modalHost" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modal-card">
+    <h3 id="modalTitle">新建字体项目</h3>
+    <p class="hint">每个项目保存一套独立的字形、部件和导出设置。</p>
+    <input id="newProjectName" maxlength="40" placeholder="项目名称，例如：我的行书">
+    <div class="modal-actions">
+      <button id="modalCancel" class="btn ghost">取消</button>
+      <button id="modalOk" class="btn primary">创建</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

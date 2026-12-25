@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Runtime data (projects, uploads, built fonts)
+runtime/
+
+# Full IDS table downloaded separately (GPLv2 data, not part of this repo)
+data/ids.tsv
+data/ids-*.tmp
+data/ids.txt
+
+# Temporary / OS / editor
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
