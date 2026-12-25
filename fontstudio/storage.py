@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 
 from .config import PROJECTS_DIR
+from .strokes import clean_brush
 
 _PID_RE = re.compile(r"^[A-Za-z0-9_-]{4,40}$")
 
@@ -43,6 +44,7 @@ def create_project(name: str = "My Handwriting") -> dict:
             "upm": 1000,
             "synth_enabled": True,
             "fallback_enabled": True,
+            "style_fill_enabled": True,
             "fallback_font": None,
             "variants_per_char": 3,
         },
@@ -147,6 +149,8 @@ def add_variant(project: dict, ch: str, variant: dict) -> dict:
         "strokes": variant.get("strokes", []),
         "contours": variant.get("contours", []),
         "width": float(variant.get("width", 0.07)),
+        "brush": clean_brush(variant.get("brush", "pen")),
+        "engine": variant.get("engine"),
         "advance": variant.get("advance"),
         "position": clean_position(variant.get("position")),
         "transform": variant.get("transform", {"sx": 1.0, "sy": 1.0, "dx": 0.0, "dy": 0.0, "rot": 0.0}),

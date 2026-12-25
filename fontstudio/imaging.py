@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import subprocess
 import tempfile
+import threading
 import uuid
 from functools import lru_cache
 from pathlib import Path
@@ -21,6 +22,85 @@ def decode_image(data: bytes):
     return img
 
 
+_RAPID_LOCK = threading.Lock()
+_RAPID_STATE = {"checked": False, "engine": None, "error": None}
+
+
+def _rapid_engine():
+    """Lazily construct the bundled RapidOCR (PP-OCRv4) engine."""
+    if _RAPID_STATE["checked"]:
+        return _RAPID_STATE["engine"]
+    with _RAPID_LOCK:
+        if not _RAPID_STATE["checked"]:
+            try:
+                from rapidocr_onnxruntime import RapidOCR
+                _RAPID_STATE["engine"] = RapidOCR()
+            except Exception as e:  # missing package / model
+                _RAPID_STATE["engine"] = None
+                _RAPID_STATE["error"] = str(e)
+            _RAPID_STATE["checked"] = True
+    return _RAPID_STATE["engine"]
+
+
+def _first_text_char(text: str) -> str:
+    text = "".join(str(text or "").split())
+    if not text:
+        return ""
+    for ch in text:
+        if ch.isalnum() or "\u4e00" <= ch <= "\u9fff":
+            return ch
+    return text[0]
+
+
+def ocr_engine_info() -> dict:
+    """Describe which local OCR engine will be used (RapidOCR first)."""
+    if _rapid_engine() is not None:
+        return {"available": True, "engine": "RapidOCR (PP-OCRv4)", "langs": "chi_sim+eng", "bundled": True}
+    langs = _tesseract_langs()
+    if langs:
+        return {"available": True, "engine": "Tesseract", "langs": langs, "bundled": False}
+    return {"available": False, "engine": None, "langs": "", "bundled": False}
+
+
+def ocr_tile_rapid(gray: np.ndarray) -> tuple[str | None, float | None]:
+    engine = _rapid_engine()
+    if engine is None:
+        return None, None
+    try:
+        h, w = gray.shape[:2]
+        if h < 12 or w < 12:
+            return None, None
+        # generous white margin helps recognition of a single isolated glyph
+        pad = max(24, int(max(h, w) * 0.12))
+        crop = cv2.copyMakeBorder(gray, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=255)
+        target = 180.0
+        scale = target / max(1.0, min(crop.shape[:2]))
+        if scale > 1.0:
+            crop = cv2.resize(crop, (int(crop.shape[1] * scale), int(crop.shape[0] * scale)),
+                              interpolation=cv2.INTER_CUBIC)
+        bgr = cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR)
+        with _RAPID_LOCK:
+            res, _ = engine(bgr, use_det=True, use_cls=False, use_rec=True)
+        if not res:
+            return None, None
+        # res: [[box, text, score], ...]; order boxes left-to-right, top-to-bottom
+        def box_key(item):
+            box = np.array(item[0], dtype=float)
+            return (round(float(box[:, 1].min()) / max(12.0, crop.shape[0] * 0.5)), float(box[:, 0].min()))
+        items = sorted(res, key=box_key)
+        text = "".join(str(it[1]) for it in items if len(it) >= 2)
+        ch = _first_text_char(text)
+        if not ch:
+            return None, None
+        scores = [float(it[2]) for it in items if len(it) >= 3]
+        conf = max(scores) if scores else None
+        if conf is not None and conf > 1.0:
+            conf = conf / 100.0
+        return ch, conf
+    except Exception:
+        return None, None
+
+
 @lru_cache(maxsize=1)
 def _tesseract_langs() -> str | None:
     try:
@@ -37,6 +117,9 @@ def _tesseract_langs() -> str | None:
 
 
 def ocr_tile(gray: np.ndarray) -> tuple[str | None, float | None]:
+    ch, conf = ocr_tile_rapid(gray)
+    if ch:
+        return ch, conf
     langs = _tesseract_langs()
     if not langs:
         return None, None
@@ -132,6 +215,8 @@ def segment_image(img, rows: int | None = None, cols: int | None = None,
             t["char"] = ch
             t["confidence"] = conf
             t["method"] = "ocr" if ch else None
+            if ch:
+                t["ocr_engine"] = ocr_engine_info().get("engine")
     return {"width": w, "height": h, "segmentation": source, "tiles": tiles}
 
 

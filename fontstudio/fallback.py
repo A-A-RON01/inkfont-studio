@@ -5,7 +5,7 @@ import math
 
 from fontTools.pens.basePen import decomposeQuadraticSegment
 from fontTools.pens.recordingPen import DecomposingRecordingPen
-from fontTools.ttLib import TTFont
+from fontTools.ttLib import TTCollection, TTFont
 
 from .config import find_fallback_font
 
@@ -79,6 +79,27 @@ def flatten_recording(ops) -> list[list[list[float]]]:
     return contours
 
 
+def _choose_face_index(path: str) -> int:
+    """For TTC collections prefer the Simplified Chinese face when present.
+
+    Noto Sans/Serif CJK collections put the JP face at index 0 and the SC face
+    at index 2.  Loading face 0 would emit Japanese glyph variants for some
+    simplified characters, so we scan face names for an SC/CN/GB marker.
+    """
+    if not str(path).lower().endswith((".ttc", ".otc")):
+        return 0
+    try:
+        col = TTCollection(path, lazy=True)
+        for i, f in enumerate(col.fonts):
+            names = f["name"]
+            fam = f"{names.getDebugName(1) or ''} {names.getDebugName(4) or ''}"
+            if any(tag in fam for tag in (" CJK SC", " SC", " CN", "Simplified", "GB")):
+                return i
+    except Exception:
+        pass
+    return 0
+
+
 class FallbackFont:
     def __init__(self, path: str | None = None):
         self.path = path or find_fallback_font()
@@ -86,10 +107,17 @@ class FallbackFont:
         self.cmap = {}
         self.upm = 1000
         self.glyphset = None
+        self.face_index = 0
+        self._collection = None
         self._cache: dict[str, list | None] = {}
         if self.path:
             try:
-                self.font = TTFont(self.path, fontNumber=0, lazy=True)
+                self.face_index = _choose_face_index(self.path)
+                if self.face_index > 0:
+                    self._collection = TTCollection(self.path, lazy=True)
+                    self.font = self._collection.fonts[self.face_index]
+                else:
+                    self.font = TTFont(self.path, fontNumber=0, lazy=True)
                 self.cmap = self.font.getBestCmap() or {}
                 self.upm = int(self.font["head"].unitsPerEm) or 1000
                 self.glyphset = self.font.getGlyphSet()

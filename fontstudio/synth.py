@@ -36,6 +36,20 @@ LAYOUTS = {
 }
 TOP_BOX = (0.01, 0.01, 0.99, 0.99)
 
+# Writing a full base character can stand in for its radical form.  Example:
+# the user writes 水 once; characters whose IDS uses 氵 (江, 河, 清 ...) borrow
+# 水's hand glyph and automatically squeeze/shear it into the left-position box.
+RADICAL_EQUIVALENTS = {
+    "氵": ["水"], "忄": ["心"], "扌": ["手"], "讠": ["言"], "亻": ["人"],
+    "犭": ["犬"], "钅": ["金"], "饣": ["食"], "纟": ["糸"], "灬": ["火"],
+    "爫": ["爪"], "⺗": ["心"], "⺘": ["手"], "⺡": ["水"], "⺨": ["犬"],
+    "⻊": ["足"], "⺮": ["竹"],
+    # traditional radical forms in IDS data -> simplified base characters
+    "飠": ["食"], "糹": ["糸"], "釒": ["金"], "車": ["车"], "馬": ["马"],
+    "門": ["门"], "貝": ["贝"], "見": ["见"], "頁": ["页"], "魚": ["鱼"],
+    "鳥": ["鸟"], "龍": ["龙"], "風": ["风"], "韋": ["韦"],
+}
+
 
 def _user_variants(project: dict, ch: str) -> list[dict]:
     g = project.get("glyphs", {}).get(ch)
@@ -72,15 +86,30 @@ def pick_component_variant(project: dict, comp: str, position: str | None, allow
 
 def _render_leaf(project, ch, position, box, allow_system, fallback, out_meta, depth):
     v = pick_component_variant(project, ch, position)
+    borrowed_from = None
+    if v is None:
+        # Borrow the base character's handwritten glyph for a radical form,
+        # e.g. write 水 once -> 氵 leaves in 江/河/清.
+        for base in RADICAL_EQUIVALENTS.get(ch, []):
+            cand = pick_component_variant(project, base, position)
+            if cand is not None:
+                v = cand
+                borrowed_from = base
+                break
     if v is not None:
         c = variant_contours(v)
         if c:
-            out_meta.append({"char": ch, "position": position, "source": "user", "variant": v.get("id")})
+            out_meta.append({
+                "char": ch, "position": position, "source": "user", "variant": v.get("id"),
+                "used_char": borrowed_from or ch, "used_position": v.get("position", "default"),
+                "auto_form": (v.get("position", "default") != position),
+                "borrowed": bool(borrowed_from),
+            })
             return fit_contours_to_box(c, box)
     if allow_system and fallback is not None and fallback.available and fallback.has_char(ch):
         c = fallback.raw_contours(ch)
         if c:
-            out_meta.append({"char": ch, "position": position, "source": "system"})
+            out_meta.append({"char": ch, "position": position, "source": "system", "auto_form": True})
             return fit_contours_to_box(c, box)
     raise LookupError(f"missing component {ch!r} at {position!r}")
 
@@ -190,11 +219,25 @@ def explain_char(project: dict, ch: str) -> dict:
     leaves = []
     for leaf, pos in iter_leaves(node):
         av = pick_component_variant(project, leaf, pos)
+        used_char = leaf
+        borrowed = False
+        if av is None:
+            for base in RADICAL_EQUIVALENTS.get(leaf, []):
+                cand = pick_component_variant(project, base, pos)
+                if cand is not None:
+                    av = cand
+                    used_char = base
+                    borrowed = True
+                    break
         leaves.append({
             "char": leaf, "position": pos,
             "available": av is not None,
             "from_variant": av.get("id") if av else None,
             "from_position": av.get("position") if av else None,
+            "from_char": used_char if av else None,
+            "borrowed": borrowed,
+            "auto_form": bool(av is not None and av.get("position", "default") != pos),
+            "equivalents": RADICAL_EQUIVALENTS.get(leaf, []),
         })
     info["leaves"] = leaves
     info["raw"] = DB.raw(ch)[:2]

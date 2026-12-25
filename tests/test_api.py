@@ -150,12 +150,25 @@ def test_photo_segment_grid_import_and_auto():
     assert all(isinstance(x, int) for t in seg2["tiles"] for x in t["bbox"])
 
 
-def test_ai_complete_without_config_is_graceful():
+def test_ai_complete_local_engine_without_config():
+    import pytest
     pid = _new_project("API AI")
     status = client.get("/api/ai/status").json()
-    assert status["enabled"] is False
+    assert "local_available" in status
+    if not status["local_available"]:
+        pytest.skip("no system fallback font for local style engine")
+    assert status["enabled"] is True and status["external_enabled"] is False
     r = client.post(f"/api/projects/{pid}/ai/complete", json={"chars": "永"})
-    assert r.status_code == 200
+    assert r.status_code == 200, r.text
     body = r.json()
-    assert body["ok"] is False and ("hint" in body or "error" in body)
+    assert body["ok"] is True and body["engine"] == "local_style"
+    assert body["completed"] == ["永"]
+    assert body["local_style_count"] == 1
     assert client.post(f"/api/projects/{pid}/ai/complete", json={"chars": ""}).status_code == 400
+    # brush style is accepted and persisted
+    r2 = client.post(f"/api/projects/{pid}/glyphs/好", json={
+        "strokes": [{"width": 0.07, "points": [[0.2, 0.5, 0.5], [0.8, 0.5, 0.5]]}],
+        "brush_style": "brush",
+    })
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["variant"]["brush"] == "brush"

@@ -315,6 +315,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 .tool-group.grow { flex: 2 1 200px; }
 .tool-group label { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; color: var(--muted); }
 .tool-group output { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.tool-group select { height: 34px; padding: 0 9px; font-size: 13px; width: 100%; }
+.brush-group { flex: 1.4 1 200px; }
 .canvas-tools .check { margin: 0; white-space: nowrap; }
 .canvas-actions { display: flex; gap: 9px; justify-content: flex-end; flex-wrap: wrap; margin-top: 13px; }
 .canvas-actions .btn.primary { min-width: 176px; }
@@ -337,6 +339,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 .src.hand { background: #fbe4dc; color: #ad3a24; }
 .src.photo { background: #e2f0ec; color: #235f52; }
 .src.ai { background: #ece5f8; color: #5a3d99; }
+.src.style { background: #e2f1e7; color: #236045; }
 .src.component { background: #f6ecd6; color: #855f1e; }
 .src.hybrid { background: #e4edf8; color: #365c8c; }
 .src.system, .src.fallback { background: #ece8e1; color: #6f675b; }
@@ -569,8 +572,15 @@ input.tile-char { width: 50px; height: 35px; min-height: 35px; padding: 0 4px; t
   .modal-card { padding: 18px; }
   .leaf-row { flex-wrap: wrap; row-gap: 4px; }
   .leaf-status { flex-basis: calc(100% - 112px); }
+  .adv-box pre.code { font-size: 10.5px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+.adv-box { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 10px; }
+.adv-box summary { cursor: pointer; font-weight: 600; color: var(--ink-2); font-size: 14px; padding: 4px 0; }
+.adv-box[open] summary { margin-bottom: 8px; }
+.adv-box p { font-size: 13.5px; }
+
+.link-btn { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 2px; }

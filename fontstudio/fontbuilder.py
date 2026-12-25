@@ -12,6 +12,7 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 from .charsets import get_charset, is_cjk
 from .config import FONTS_DIR
+from . import stylefill
 from .fallback import get_fallback
 from .storage import add_variant  # noqa: F401  (kept for API symmetry)
 from .strokes import bounds, variant_contours
@@ -115,7 +116,7 @@ def _fea_for_variants(variant_map: dict[str, list[str]]) -> str:
 def build_font(project: dict, *, charset: str = "gb2312", custom_chars: str | None = None,
                family: str | None = None, style: str | None = None,
                include_fallback: bool | None = None, allow_hybrid: bool = True,
-               variants_max: int | None = None) -> dict:
+               variants_max: int | None = None, style_fill: bool | None = None) -> dict:
     settings = project.get("settings", {}) or {}
     upm = 1000
     family = (family or settings.get("family") or "InkFont").strip() or "InkFont"
@@ -123,6 +124,10 @@ def build_font(project: dict, *, charset: str = "gb2312", custom_chars: str | No
     fallback = get_fallback(settings.get("fallback_font"))
     if include_fallback is None:
         include_fallback = bool(settings.get("fallback_enabled", True))
+    if style_fill is None:
+        style_fill = bool(settings.get("style_fill_enabled", True))
+    style_fill = bool(style_fill)
+    style_params = None
     synth_enabled = bool(settings.get("synth_enabled", True))
     variants_max = int(variants_max or settings.get("variants_per_char") or 3)
     variants_max = max(1, min(8, variants_max))
@@ -167,7 +172,20 @@ def build_font(project: dict, *, charset: str = "gb2312", custom_chars: str | No
             if res and not res.get("error") and res.get("contours"):
                 variants = [{"source": res["source"], "contours": res["contours"], "auto": True}]
 
-        # 3) whole-glyph fallback to the system font
+        # 3) built-in local AI style completion for chars that still have no glyph
+        if (not variants and include_fallback and style_fill and fallback.available
+                and fallback.has_char(ch)):
+            try:
+                if style_params is None:
+                    style_params = stylefill.analyze_style(project).get("params") or dict(stylefill.DEFAULT_PARAMS)
+                sc = stylefill.style_transfer_glyph(project, ch, fallback, style_params)
+            except Exception:
+                sc = None
+            if sc:
+                variants = [{"source": "style", "contours": sc, "auto": True,
+                             "engine": "local_style", "advance": None, "transform": None}]
+
+        # 4) raw whole-glyph fallback to the system font
         if not variants and include_fallback and fallback.available and fallback.has_char(ch):
             fc = fallback.raw_contours(ch)
             if fc:
@@ -286,6 +304,7 @@ def build_font(project: dict, *, charset: str = "gb2312", custom_chars: str | No
             "hand": stats["hand"],
             "photo": stats["photo"],
             "ai": stats["ai"],
+            "style": stats["style"],
             "component": stats["component"],
             "hybrid": stats["hybrid"],
             "fallback": stats["fallback"],
@@ -295,6 +314,7 @@ def build_font(project: dict, *, charset: str = "gb2312", custom_chars: str | No
         "missing_preview": missing[:60],
         "missing_reasons": dict(missing_reasons),
         "features": {"rand": fea_ok, "calt": fea_ok},
+        "style_fill": style_fill,
         "file": ttf_path.name,
         "woff": woff_path.name if woff_path else None,
         "url": f"/api/fonts/{project['id']}/{ttf_path.name}",

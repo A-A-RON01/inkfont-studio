@@ -1,275 +1,197 @@
 # InkFont Studio · 手写字体工坊
 
-把自己写的字变成可安装的电脑/手机字体。支持**中英文、数字、标点、日文假名**，覆盖 **GB2312 / GBK / CJK** 等主流字库；支持数位板、Apple Pencil、安卓触控笔压感，支持照片识别成字形、手动微调、AI 补全，以及「写少量部件 → IDS 部首合成 → 推广到整个字库」。
+把亲手写的字变成可安装的电脑/手机字体：压感手写 → 照片 OCR 识别 → IDS 部首位置推广 → 内置本地 AI 风格补全 → 逐字微调 → 多字形随机变体 → TTF / WOFF。
 
-仓库地址（待推送）：`https://github.com/A-A-RON01/inkfont-studio`
-
-> **许可提示**：本项目采用 **MITNC-1.1（MIT + No Capture）**。官方文本自述为 *Source-Available License (Not OSI Open Source)*：它保留了 MIT 的宽松授权（允许商用、修改、分发），但额外排除从事「非对称限制 / VIP 封闭访问」基础模型业务的 Excluded Party。它**不是** AGPL，也**不是**带 NC（非商用）条款的协议。详见 [LICENSE](LICENSE) 与下文「许可」一节。
-
-![InkFont Demo 演示字体](examples/demo_preview.png)
-
-*上图：`scripts/demo.py` 用 21 个简笔部件经 IDS 部件合成出的 18 个汉字（非真实手写扫描件，用于快速试玩全流程）。*
+- 版本：`0.2.0`
+- 许可：**MITNC-1.1**（Source-Available，全文见 [`LICENSE`](LICENSE)；第三方组件与数据许可见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)）
+- 技术栈：Python 3.10+ / FastAPI / fontTools / RapidOCR (PP-OCRv4 ONNX) / 原生 JS PWA（无前端构建步骤）/ PyWebView 桌面壳 / Capacitor 移动壳
 
 ---
 
-## 1. 它解决什么问题
+## 一、需求对照表（这一版做了什么、怎么验证）
 
-| 你的需求 | InkFont Studio 的做法 |
-| --- | --- |
-| 创建自己的字体，中英文/数字/主流字库 | 手写板采集笔画 → 压感变宽轮廓 → 导出 `.ttf` / `.woff`，字符集含 Latin、CJK 标点、假名、GB2312、GBK、CJK、全部约 2.2 万字 |
-| 安卓 / 苹果 / Windows | 响应式 Web/PWA（手机、平板、桌面浏览器，可「安装到主屏幕/桌面」）+ 本机 Python 后端；手机通过同一局域网/服务器地址访问 |
-| 数位板 / Apple Pencil / 安卓笔压感 | 前端用 Pointer Events 读取 `pointerType === "pen"` 的 `pressure`，按压力逐点改变笔画宽度；支持 `activePointer` 防手掌误触、倾斜/速度兜底 |
-| 照片识别字形 | 拍照/上传 → 网格切分或自动连通域切分 → 模板字串或 Tesseract OCR 给初识别 → 自动描摹轮廓入库，可勾选、可改字、可批量设置部首位置 |
-| 微调修改 | 每个字形支持横向/纵向缩放、位移、旋转、备注、部首位置、删除变体；实时轮廓预览；支持单笔反向（笔画方向） |
-| AI 补全，少写推广全库 | 两条路线：① 内置**汉字部件合成**（IDS 拆解，离线、确定）；② 可插拔 **AI 补全 HTTP 接口**（自带风格参考字形，返回 PNG 后自动矢量化） |
-| 中文字体特化：部首推广且位置形态不同 | 使用 CJKVI IDS（如 `好 = ⿰女 子`、`草 = ⿱艹 早`）。每个部件可按 `default / left / right / top / bottom / middle / inside / enclosing / overlay` 保存不同变体；合成时按子节点位置挑选对应变体（例：`林` 左侧用「木·left」，右侧用「木·default」） |
-| 整库手写 + 部分补充 | 任一字符既可整字手写，也可只写部件由系统合成；合成支持递归拆解（`草 → 艹 + 早`），也支持系统字体兜底（`hybrid`）；手写字形永不被自动合成覆盖 |
-| 一个字对应多个字体随机出现 | 同一字符可保存 1–8 个变体；导出时生成 OpenType `rand`（AlternateSubst，随机选变体）与 `calt`（相邻同字交替，`base → a1 → a2 → a1…`，相邻不重复） |
-| 笔画方向 | 采集时记录每笔点序（方向），画布上标注笔顺编号与方向箭头；可单笔反向；方向决定笔画起止与轮廓几何，而非仅装饰 |
+| 需求 | 实现 | 本机验证 |
+| --- | --- | --- |
+| 自建字体，覆盖中英文、数字及其他主流字库 | 字符集 `latin`(201) / `cjk_punct`(304) / `kana`(178) / `gb2312`(7808) / `gbk`(22135) / `cjk`(21296) / `all`(22225)；导出 TTF + WOFF | 导出并渲染中文、拉丁、数字、假名、符号 |
+| Android / iOS / Windows 可用 | ① PWA：三端浏览器打开即可安装到桌面/主屏；② Windows/macOS/Linux 桌面壳：`desktop/launcher.py`（PyWebView 原生窗口）+ PyInstaller spec；③ Android/iOS 壳：`mobile/`（Capacitor 6），提供 GitHub Actions 构建工作流 | 桌面壳后端启动冒烟通过；Capacitor Android/iOS 工程生成成功；编译器/真机限制见下方「跨平台说明」 |
+| 数位板、Apple Pencil、安卓笔压感 | 画布监听 Pointer Events，逐点记录 `pressure` 并写入笔画轮廓宽度；鼠标/手指按 0.5 处理；可关闭压感 | 单元测试覆盖压力曲线与轮廓生成；无头环境无法接真实手写笔，需真机体验确认 |
+| 导入自己的字照片，识别字符并形成矢量字形 | 网格/自动连通域切分；默认内置 **RapidOCR (PP-OCRv4)**，中英文/数字本地离线识别（无需装 Tesseract）；模板预填可覆盖 OCR；逐格手动校对；`trace_tile` 描摹成矢量轮廓 | 测试样张 6 格「永和九岁在癸」全部识别正确（100% / 99.9%）；照片导入生成字形并通过导出 |
+| 支持自己微调修改 | 单字缩放 X/Y、位移 X/Y、旋转、部件位置、备注、切换笔锋类型、单笔反向、删除字形；变换参数不破坏原始笔画 | 前端与 API 端到端测试通过 |
+| AI 补全：写少量推广到全字库 | **内置本地 AI 风格引擎**（`fontstudio/stylefill.py`）：从你的手写/照片字形自动估计倾斜、笔宽/字高、宽高比、手写质感与抖动，将基础字形经仿射变换 + 有符号距离场(SDF)调粗细 + 平滑噪声扰动后重新矢量化；不联网、不要密钥；也保留可选外部 HTTP 模型适配器 | 演示项目自动学到 21 个字风格，补全 26/26（含 `天地玄黄…ABCabc123あいう`）；约 4.6 ms/字，GB2312 全量约 31 秒（按 3000 字/批） |
+| 中文特化：写部首推广到整字，不同位置形态不同 | IDS 结构树按位置槽位（left/right/top/bottom/middle/inside/enclosing/overlay）选取对应位置部件；同一部件可分别写左部/上部/包围等形态；未写的位置形态按 20+ 组常见对应自动借用并缩放变形（如 氵←水、忄←心、扌←手、讠←言、亻←人、钅←金、纟←糸、灬←火、⺮←竹、飠←食、車←车、馬←马…） | 单测：写「水」→合成「江」并标记借用与自动变形；`/explain` 显示「借自水 / 自动变形适配位置」 |
+| 全字库手写对应 + 部分写补充结合 | 手写页可按字符集「载入未写字」到队列（优先汉字/字母/数字）；`/coverage` 统计 manual/component/style/missing；导出按优先级补齐：手写/照片/外部AI → 部件合成 → 本地 AI 风格补全 → 系统原样回退（可关闭回退与风格补全） | 覆盖接口与 50 字队列载入测试通过；导出结果按来源分项统计 |
+| 一个字对应多个字形随机出现 | 同字可保存任意多字形变体；导出写入 OpenType `rand`（随机候选）与 `calt`（相邻轮换）GSUB 特性；每字最多打包 1–6 个变体 | HarfBuzz 验证 `calt`：女×4 → `uni5973, .a1, .a2, .a1` |
+| 支持笔画方向 | 记录每笔落笔→收笔顺序；笔锋预设有硬笔（起笔 1.16 / 收笔 0.88）、毛笔（起笔 1.48 / 收笔 0.44 出锋）、马克笔（等宽）；轮廓随笔画方向与压感变化；单笔反向会交换起收笔形态并重新生成轮廓 | 单测断言三种笔锋反向前后轮廓不同；前端画布实时渲染笔锋 |
+| MITNC 协议上传到 GitHub（A-A-RON01），先调整好待确认再开源 | 本地仓库已含 `LICENSE`（MITNC-1.1）；**尚未创建远端仓库/未推送**，等待维护者确认后再推送 | Git 本地提交见仓库历史 |
 
 ---
 
-## 2. 快速开始
+## 二、快速开始
 
-环境要求：**Python 3.10+**，现代浏览器（Chrome / Edge / Safari 15+ / Firefox）。
+### 1. 本机 / 局域网运行（Windows、macOS、Linux、Android Termux 均可）
 
 ```bash
-git clone https://github.com/A-A-RON01/inkfont-studio.git
-cd inkfont-studio
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-
-# 可选 1：下载完整 IDS 拆解表（约 2.1 MB，88,938 条；不下载时使用内置 72 条样例，只能合成少量汉字）
-python scripts/download_ids.py
-
-# 可选 2：复用本机系统字体兜底（需要系统装有 Noto Sans/Serif CJK 等 CJK 字体；也可通过 INKFONT_FALLBACK_FONT 指定）
-# 可选 3：安装 tesseract（带 chi_sim + eng 语言包）以启用照片 OCR 初识别
-#         macOS: brew install tesseract tesseract-lang ；Debian/Ubuntu: sudo apt install tesseract-ocr tesseract-ocr-chi-sim
-
-python server.py
-# 浏览器打开 http://127.0.0.1:8000
+python scripts/download_ids.py                       # 可选：下载完整 IDS 表（GPLv2 数据，不入库）
+python server.py                                     # http://127.0.0.1:8000
 ```
 
-- 手机/平板访问：确保手机与电脑在同一 Wi-Fi，用电脑局域网 IP 访问 `http://<电脑IP>:8000`。
-- **PWA 安装**（主屏幕/桌面图标、离线缓存静态页面）需要 **HTTPS** 或 `localhost`。局域网 HTTP 下页面可正常使用，但 Service Worker 与「安装」按钮会被浏览器禁用；正式部署请放在 HTTPS 反向代理后面。
-- 想立刻看效果：`python scripts/demo.py --build` 会创建一个「InkFont 演示」项目并重建 `examples/InkFont-Demo-Regular.*`，在页面顶部项目下拉框选中它即可看到 18 个合成汉字与导出的字体。
+- 电脑浏览器打开 `http://127.0.0.1:8000`；手机同一 Wi-Fi 打开 `http://<电脑IP>:8000`，浏览器菜单「安装应用 / 添加到主屏幕」即可作为 PWA 使用。
+- 首次使用建议在「手写」页写 2–10 个不同结构的字，再使用「AI 补全」；本地风格引擎会自动学习你的倾斜、笔宽与质感。
+- 完整 IDS 表不随仓库分发（上游 GPLv2）；也可自行指定 `INKFONT_IDS_FILE=/path/to/ids.tsv`。
 
-### 环境变量
+### 2. 桌面端（Windows / macOS / Linux）
 
-| 变量 | 默认 | 说明 |
+```bash
+pip install -r requirements-desktop.txt
+python desktop/launcher.py                # 原生窗口（PyWebView）；缺少 WebView 时自动改用默认浏览器
+python desktop/launcher.py --no-window    # 仅启动本地服务
+```
+
+打包（在对应系统上执行，或直接跑 GitHub Actions）：
+
+```bash
+pyinstaller desktop/InkFontStudio.spec --noconfirm
+# 产物：dist/InkFontStudio/InkFontStudio(.exe)
+```
+
+- `desktop/launcher.py` 会在系统用户数据目录创建 `InkFontStudio/runtime`，首次启动尝试下载完整 IDS 表（失败仍可用内置样例离线启动）。
+- `.github/workflows/build-desktop.yml`：Windows / macOS / Linux 三端自动构建并上传产物。
+
+### 3. Android / iOS
+
+**方式 A（最简单）**：手机浏览器直接访问电脑/服务器上的 InkFont Studio，并安装为 PWA。压感通过浏览器 Pointer Events 获取（iOS Safari 的 Apple Pencil、Android Chrome 的 S Pen/安卓笔均支持）。
+
+**方式 B（Capacitor 原生壳）**：
+
+```bash
+cd mobile
+npm install
+npm run add:android    # 需要 Android SDK / Android Studio；生成 mobile/android
+npm run add:ios        # 需要 macOS / Xcode；生成 mobile/ios
+npm run patch:native   # 允许 App 访问局域网 HTTP 后端（Android cleartext / iOS ATS）
+npx cap open android   # 或 npx cap open ios
+```
+
+- App 内是本地 UI 包，首次打开后点击侧栏「后端服务」填写后端地址（如 `http://192.168.1.20:8000`）；留空表示同源。
+- `.github/workflows/build-android.yml`：自动生成 Android 工程并产出 debug APK。
+- `.github/workflows/build-ios.yml`：在 macOS runner 上产出**无签名模拟器 App**；装到真机需用自己的 Apple 开发者签名在 Xcode 中运行。
+
+**跨平台说明（如实披露）**：
+
+- 本仓库的构建环境是无 GUI 的 Linux 容器：没有 Android SDK、Xcode、macOS，因此**没有在本机编译/真机验证 APK、IPA 和 Windows EXE**；已验证桌面启动器后端、Capacitor Android/iOS 工程生成、全部 HTTP 接口与浏览器端 E2E。安装包由上述 GitHub Actions 在对应系统上生成。
+- 手机原生壳目前承载前端，AI 补全、OCR、字体构建在后端执行；没有把 Python 后端塞进 APK/IPA。需要完全离线手机端时，可在电脑/Termux/局域网服务器运行后端，再由手机连接。Termux 示例：`pkg install python; pip install -r requirements.txt; python server.py`。
+- 真机压感（Apple Pencil / S Pen / Wacom / 安卓笔）依赖浏览器/WebView 与系统驱动上报 `PointerEvent.pressure`；无头测试环境只能验证压力数据到轮廓的算法与鼠标路径。
+
+---
+
+## 三、核心工作流
+
+1. **手写**：输入字符或按字库「载入未写字」→ 选笔锋（硬笔/毛笔/马克笔）→ 在米字格书写（支持压感、撤销、笔顺箭头）→ 保存。同一字可多次书写形成多个变体，也可选「部件位置」标记左/右/上/下/包围等。
+2. **照片识别**：上传纸稿 → 自动/网格切分 → 模板预填或内置 RapidOCR 识别（默认勾选）→ 核对/修改字符与位置 → 导入并描摹为矢量。置信度与识别引擎会显示在字格下方。
+3. **部件推广**：选择字符集或指定字符，按 IDS 结构树调用已写部件合成；缺某个位置的部件时自动尝试部首等价借用；勾选混合模式可在缺部件时用系统字形补齐（hybrid）。
+4. **AI 补全**：选择「只补全输入字符」或「整个字符集」；汉字优先部件合成，合成不了则本地风格迁移；一次最多处理 3000 个新字符，已手写与已生成的自动字形会跳过，重复点击可继续补完整个大字符集。已手写字形不会被覆盖。
+5. **微调管理**：缩放/位移/旋转、部件位置、备注、切换笔锋、逐笔反向、删除；拆解检查面板会标注「借自某字」「自动变形适配位置」。
+6. **导出**：选择字符集、变体数、回退与本地 AI 风格补全开关 → 生成 TTF/WOFF → 实时预览（可输入重复字观察 `calt` 轮换）→ 下载。
+
+---
+
+## 四、环境变量
+
+| 变量 | 作用 | 默认 |
 | --- | --- | --- |
-| `INKFONT_RUNTIME` | `./runtime` | 工程、上传图片、导出字体的存放根目录 |
-| `INKFONT_IDS_FILE` | `data/ids.tsv`（不存在则 `data/ids_sample.tsv`） | 完整 IDS 文件路径 |
-| `INKFONT_FALLBACK_FONT` | 自动探测 Noto CJK / 文泉驿 / 微软雅黑 / 苹方等 | 系统回退字体路径 |
-| `INKFONT_AI_BASE_URL` | 空（关闭 AI 补全） | AI 补全服务根地址，例如 `https://your-host/v1` |
-| `INKFONT_AI_API_KEY` | 空 | 以 `Authorization: Bearer <key>` 发送 |
-| `INKFONT_AI_MODEL` | 空 | 透传给服务端的模型名 |
-| `INKFONT_AI_TIMEOUT` | `60` | 请求超时秒数 |
+| `INKFONT_RUNTIME` | 项目、上传图片、导出字体保存目录 | 仓库 `runtime/`；桌面端为系统用户数据目录 |
+| `INKFONT_IDS_FILE` | 完整 IDS 表路径 | `data/ids.tsv`，不存在时回退 `data/ids_sample.tsv` |
+| `INKFONT_FALLBACK_FONT` | 系统基础字体（hybrid / 风格补全 / 原样回退） | 自动探测 Noto CJK / 微软雅黑 / 苹方 等 |
+| `INKFONT_AI_BASE_URL` | 可选外部字形生成端点（配置后优先使用） | 空（使用内置本地风格引擎） |
+| `INKFONT_AI_API_KEY` / `INKFONT_AI_MODEL` / `INKFONT_AI_TIMEOUT` | 外部端点鉴权、模型名、超时秒数 | 空 / 空 / 120 |
 
 ---
 
-## 3. 界面截图
+## 五、API 摘要
 
-> 截图由仓库测试中的 headless Chromium 实际运行生成，展示桌面与手机视口；截图文件位于 `docs/screenshots/`。
-
-| 手写 · 压感 · 笔顺方向 | 照片识别 · 切字与导入 |
+| 方法 & 路径 | 说明 |
 | --- | --- |
-| ![手写界面](docs/screenshots/desktop-write.png) | ![照片识别](docs/screenshots/desktop-photo.png) |
+| `GET /api/health`、`GET /api/info` | 健康检查；版本、字符集、IDS、回退字体、OCR 引擎、AI 引擎 |
+| `GET/POST /api/projects`，`GET/PATCH/DELETE /api/projects/{pid}` | 项目管理；`PATCH settings` 可改 family/style/variants_per_char/synth_enabled/fallback_enabled/style_fill_enabled 等 |
+| `GET /api/projects/{pid}/glyphs` | 字形列表 |
+| `POST /api/projects/{pid}/glyphs/{ch}` | 新增变体；支持 `strokes`、`brush_style`(pen/brush/marker)、`position`、`source`、`contours`、`transform`、`auto`、`note` |
+| `PUT/DELETE /api/projects/{pid}/glyphs/{ch}/variants/{vid}` | 修改/删除变体（可改 `brush` 触发重算轮廓） |
+| `POST .../variants/{vid}/reverse` | `{stroke: i}` 反转第 i 笔方向并重算轮廓 |
+| `POST /api/projects/{pid}/synthesize` | IDS 部件推广（charset/custom_chars/allow_system） |
+| `GET /api/projects/{pid}/explain/{ch}` | IDS 拆解与部件可用性（含 from_char / borrowed / auto_form / equivalents） |
+| `GET /api/projects/{pid}/components`、`GET /api/idinfo/{ch}` | 可用部件库；单字 IDS 信息 |
+| `POST /api/projects/{pid}/photo/segment` | 上传照片切字 + 可选 OCR（返回每格 char/confidence/ocr_engine） |
+| `POST /api/projects/{pid}/photo/import` | 将核对后的字格描摹导入 |
+| `GET /api/ai/status` | 本地风格引擎可用性 + 外部端点配置 |
+| `POST /api/projects/{pid}/ai/complete` | `chars` 或 `charset`，`use_ids`、`overrides`、`force_local`；返回 completed/component_count/local_style_count/failed/style |
+| `GET /api/projects/{pid}/style/analyze` | 从当前手写样本估计风格参数 |
+| `POST /api/projects/{pid}/style/complete` | 仅用本地风格引擎+IDS 补全 |
+| `GET /api/projects/{pid}/coverage?charset=gb2312` | manual/component/style/missing 覆盖统计 + `next_unwritten` 未写字符 |
+| `POST /api/projects/{pid}/build` | 生成 TTF/WOFF；`style_fill` 控制本地风格补全 |
+| `GET /api/fonts/{pid}/{filename}` | 下载生成字体 |
 
-| 部件推广 · IDS 解释 | 导出 · 多变体 font-feature |
-| --- | --- |
-| ![部件推广](docs/screenshots/desktop-radical.png) | ![导出](docs/screenshots/desktop-export.png) |
-
-| 微调与笔画反向 | AI 补全 |
-| --- | --- |
-| ![微调](docs/screenshots/desktop-tune.png) | ![AI 补全](docs/screenshots/desktop-ai.png) |
-
-| 手机 · 手写 | 手机 · 导出 |
-| --- | --- |
-| ![手机手写](docs/screenshots/mobile-write.png) | ![手机导出](docs/screenshots/mobile-export.png) |
+交互式文档：启动后访问 `/docs`。
 
 ---
 
-## 4. 使用流程（六个页签）
-
-1. **手写**：选字（可输入任意字符或从字符集选下一个未写的字）→ 在米字格里用鼠标/手指/触控笔书写。工具栏可切笔宽、撤销、清空、保存；支持 `pointerType=pen` 的真实压感（Apple Pencil / S Pen / Wacom 笔），也支持鼠标与触摸兜底；右侧显示队列、常用部首快捷键、每个笔画的笔顺号与方向箭头、已保存变体缩略图（可点选继续写同字另一变体）。「下一字」会自动跳到当前字库里下一个未保存的字。
-2. **照片识别**：拖入或选择手写照片 → 选「网格切分」（行×列）或「自动切分」（连通域聚类）→ 填模板字串（如 `永和九岁`）或勾选 OCR 初识别 → 检查每个字格：可改识别出的字、单独勾选/取消、给某格指定部首位置（如 `left`）→ 一键导入为 `photo` 字形，自动矢量化。已导入的格子会取消勾选。
-3. **部件推广**：选字符集（如 GB2312）或输入指定汉字（如 `好明林`）→ 点「开始合成」。系统逐字查 IDS、按位置挑部件变体、合成整字；已手写的字不会被覆盖。结果显示成功/失败数、缺失部件统计，并可「去写」缺失部件。右侧「拆解检查」可以输入单字查看结构、每个叶子部件是否就位以及实际用了哪个变体。
-4. **AI 补全**：查看 AI 配置状态（未配置时给出环境变量提示）；输入一批字符，按下方契约调用外部服务，返回结果自动描摹入库为 `ai` 字形（不覆盖手写）。
-5. **微调管理**：搜索/筛选字形，切换变体，滑杆调整 `sx / sy / dx / dy / rot` 并实时预览轮廓；设置部首位置、备注；删除变体；查看每个笔画的起止方向并「反向」单笔（`POST .../reverse`）。
-6. **导出**：设置字体家族名、样式、字库范围（内置字符集或自定义字符）、每字最多变体数、是否包含系统回退、是否允许系统混合补全 → 构建。页面实时展示统计（总字数、变体字形数、多字形字数、缺失清单、来源分布、GSUB 特性是否启用）并提供 TTF / WOFF 下载与 FontFace 实时预览。
-
----
-
-## 5. 关键实现说明
-
-### 5.1 压感与笔画轮廓
-- 画布监听 Pointer Events，保存每笔 `{points: [[x, y, pressure], ...], width}`（坐标归一化到 0–1，y 向上）。
-- `fontstudio/strokes.py` 将折线按点压力变宽：每点局部半径 `width * (0.35 + 1.3 * pressure)`（钳制范围内），用圆角连接/端点生成顺时针多边形轮廓；单点触笔生成圆点。
-- 鼠标/触摸事件的压力固定为 0.5（或浏览器给出的 `pressure`）；`pointerType=pen` 会记录真实压力并在界面显示「触控笔 · 压感 0.xx」。
-- 轮廓在导出时自动放置到 1000 UPM 字身框（保留 6% 边距），并按字体 ascender/descender 设定度量。
-
-### 5.2 IDS 部首合成与位置变体
-- 数据格式：`U+XXXX<TAB>字符<TAB>IDS 表达式`，支持 `⿰ ⿱ ⿲ ⿳ ⿴ ⿵ ⿶ ⿷ ⿸ ⿹ ⿺ ⿻` 及三元 IDS（`⿲木木木` 等）。递归拆解到单字叶子；遇到无法继续拆的部件即视为叶子。
-- 位置映射：`⿰` → left/right；`⿱` → top/bottom；`⿲` → left/middle/right；`⿳` → top/middle/bottom；`⿴` → enclosing/inside；`⿵ ⿶ ⿷` → enclosing + inside（按上/下/右包围分别微调内框比例）；`⿸ ⿹` → 左上/右上包围 + inside；`⿺` → 左下包围 + inside；`⿻` → overlay。
-- 选择变体：`pick_component_variant` 优先按「子节点位置」精确匹配 `position`，否则用 `default`，再否则回退；`manual` 手写变体优先于自动合成变体。可选的系统兜底（`allow_system=True`）在缺少部件时从回退字体裁出对应部件轮廓，结果来源记为 `hybrid`。
-- 合成是**非破坏性**的：每个字符最多保留一个 `auto=true` 的自动变体，重复运行时刷新它；存在任意手写/照片/AI 变体时跳过不覆盖（`skipped_hand` 计数）。
-- 公开接口：`GET /api/idinfo/{字符}` 查 IDS 信息；`GET /api/projects/{pid}/explain/{字符}` 查看拆解树与部件是否就位；`GET /api/projects/{pid}/components` 查看部件库。
-
-### 5.3 多字形与随机/交替出现
-- 每个字符保存 1–8 个变体（`variants_per_char`），导出时第一个变体作为基础字形，其余生成 `.a1`、`.a2`… 备用字形。
-- **`rand`**（`GSUB` AlternateSubst）：`sub base from [alt1 alt2 ...]`，支持该特性的排版引擎会在备用字形中任选。随机性由排版引擎控制，**不同浏览器/软件支持程度不同**（部分环境可能忽略 `rand` 或表现固定）。
-- **`calt`**（Contextual Alternates）作为高兼容兜底：`fontstudio/fontbuilder.py` 为每个字符生成独立的顺序 lookup（避免 fontTools 合并规则导致只用到两个字形），相邻相同字符依次呈现 `base → a1 → a2 → a1 → …`，**相邻绝不重复**；对 2 个变体即 `base ↔ a1` 交替。变体数 ≥ 3 时 `calt` 至少循环使用前三个变体，更多变体由 `rand` 覆盖。
-- 已用 HarfBuzz 0.57 实际整形验证（`tests/test_fontbuilder.py`）：3 变体时 `女女女女` → `uni5973, uni5973.a1, uni5973.a2, uni5973.a1`；关闭 `calt` 时 `rand` 输出备用字形。
-
-### 5.4 照片识别
-- `POST /api/projects/{pid}/photo/segment`（multipart）：接收图片、`rows`、`cols`、`template`、`use_ocr`。
-  - 网格模式（`rows>0 and cols>0`）：等分切格，逐格按自适应阈值/OTSU 取墨迹包围盒。
-  - 自动模式：二值化 → 形态学膨胀 → 连通域 → 过滤噪点 → 按行聚类、再按 x 排序，自动给出 bbox。
-  - 字符初值：模板按网格顺序分配；否则若 tesseract 可用则逐格 OCR（`chi_sim+eng`）；都没有时空着由用户填写。手写 OCR 准确率有限，它只是「初识别」，**必须由用户核对/改正**。
-- `POST .../photo/import`：对每个勾选的 bbox 用 `cv2.findContours` + Douglas-Peucker 化简描摹轮廓，归一化后入库为 `photo` 变体；返回 `added / failed / summary`。
-- 支持上传的图片类型由 OpenCV 解码（PNG/JPG/BMP 等）；单文件上限 40 MB。
-
-### 5.5 AI 补全接口契约
-本仓库**不内置模型、不发送任何密钥到第三方**。配置 `INKFONT_AI_BASE_URL` 等环境变量后，后端向 `<BASE_URL>/complete` 发送：
-
-```json
-{
-  "task": "glyph_style_transfer",
-  "chars": ["永", "和"],
-  "style_refs": [{ "char": "永", "contours": [[[0,0],[0,1], ...]] }],
-  "canvas": 512,
-  "format": "png_base64"
-}
-```
-
-服务端任选以下两种响应之一（HTTP 200）：
-
-```json
-{ "glyphs": { "永": "<PNG 的 base64>", "和": { "png_base64": "<PNG 的 base64>" } } }
-```
-
-```json
-{ "images": [{ "char": "永", "image_base64": "<PNG 的 base64>" }, { "char": "和", "image_base64": "<PNG 的 base64>" }] }
-```
-
-返回的 PNG 必须是该字风格化后的字形图（建议白底黑字或透明底黑字）。后端自动阈值化、取最大轮廓、描摹为矢量轮廓并以 `source="ai"` 入库（同样不覆盖手写）。未配置时接口返回 `{"ok": false, "hint": ...}`，前端显示配置指引。`style_refs` 当前发送最多前几个参考字的轮廓坐标数组，调用方也可忽略。
-
-### 5.6 导出与回退
-- `POST /api/projects/{pid}/build`：接受 `charset`（`latin`, `cjk_punct`, `kana`, `gb2312`, `gbk`, `cjk`, `all`, `custom`）、`custom_chars`、`family`、`style`、`include_fallback`、`allow_hybrid`、`variants_max`。
-- 生成顺序：手写/照片/AI 变体优先 → 自动合成（按 `settings.synth_enabled`，默认开启）→ 若允许回退，用系统 CJK 字体补齐缺失字符（`source="fallback"`）。每个字最多取 `variants_max` 个变体（1–8，默认 3）。
-- 产品：`runtime/fonts/<pid>/<Family>-<Style>.ttf`、同名 `.woff`、以及 `<Family>-<Style>.report.json`（统计、来源、特性、URL）。名称表（name ID 13/14）写入 `Licensed under MITNC-1.1 (MIT + No Capture License). See LICENSE.` 与上游 MITNC 链接。
-- 不依赖 `brotli` 因此暂不产出 WOFF2；TTF/WOFF 可直接用于 Windows/macOS/Android/iOS 系统安装或网页 `@font-face`。
-
----
-
-## 6. 测试与演示
+## 六、测试与验证命令
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest tests -q        # 16 个用例：笔画几何 / IDS 合成 / 字体构建与 GSUB / API 全流程
-python scripts/demo.py --build   # 创建演示项目并重建 examples/InkFont-Demo-Regular.{ttf,woff}
+python -m pytest tests -q          # 21 passed
+python scripts/demo.py --build     # 创建演示项目 + 生成 examples/InkFont-Demo-Regular.*
 ```
 
-测试覆盖要点：
-- 压感越大笔画越宽；单点触笔成圆点；轮廓均为顺时针；变换（缩放/平移/旋转）数值正确。
-- IDS 查询；缺少部件时给出 `{char, position}` 缺失报告；`林` 左右 `木` 选中不同变体；不覆盖手写；重复合成只保留一个自动变体并会刷新；系统字体 `hybrid` 兜底；拆解解释。
-- 3 变体导出：字符集/缺失统计、`rand` 与 `calt` 特性存在、HarfBuzz 整形结果、名称表许可字段；回退字体补齐。
-- API：项目/字形/微调/单笔反向/导出下载/字体文件内容；照片网格 2×3 与自动切分、按位置导入、错误 tile 报告；AI 未配置时优雅返回。
+本次返工在本机的验证记录：
 
-演示字体与简笔数据：
-- `examples/demo_strokes.json`：21 个部件的简笔笔画（女、子、木 default+left、日、月、口、氵、艹、亻、十、寸、马、田、力、竹、毛、小、大、土、工、巴）。
-- `examples/InkFont-Demo-Regular.ttf / .woff`：由 `好明林李休杏呆时江妈吧苗笔尖尘早男` 18 字合成，字形仅作流程演示，不代表真实手写水平。
-- `examples/demo_preview.png`：演示字体渲染预览。
+- `pytest`：21 个用例通过，覆盖笔锋方向与反向轮廓变化、部首等价借用、位置形态优先、本地风格补全与分批推进（`skip_existing`）、导出风格补全、API、RapidOCR 引擎信息。
+- RapidOCR 实测：`/tmp/ink-sheet.jpg`（1200×800，2×3）切 6 格：永/和/九/岁/在/癸 全部命中，置信度 0.998–1.0，首格约 2.8 秒（含引擎加载），后续整页约 2–3 秒。
+- 本地 AI 风格补全：21 个演示手写部件学到参数后，26 个字（中文+拉丁+数字+假名）全部生成矢量轮廓，平均 4.6 ms/字；导出 `by_source.style=26`，浏览器字体预览加载成功；API 按 `charset=latin` 一次补全 198 个拉丁字符约 1.3 秒。
+- 浏览器 E2E（Playwright/Chromium，桌面 1440×1040 + 移动 390×844）：毛笔书写保存并持久化 `brush=brush`、队列载入未写字从「啊阿埃…」开始、RapidOCR 照片识别并导入、拆解提示「写 手 可自动借用」、本地 AI 补全、多字形导出（13 字打包 14 个字形，`rand` 与 `calt` 均启用）与下载，无控制台错误、无横向溢出。
+- 桌面启动器：`python desktop/launcher.py --no-window --no-ids-download --port 8790` 健康检查 / `/api/info` 正常。
 
 ---
 
-## 7. 平台现状（如实说明）
+## 七、目录结构
 
-| 目标 | 当前状态 |
-| --- | --- |
-| Windows / macOS / Linux 桌面 | ✅ 浏览器打开本机 `http://127.0.0.1:8000` 完整使用；可安装为 PWA/桌面快捷方式（HTTPS 或 localhost） |
-| Android | ✅ 手机 Chrome 访问后端地址，可作为 PWA 添加到主屏幕；安卓触控笔通过 Pointer Events `pressure` 采集（已做合成 `pointerType=pen` 事件测试，未在真实机型逐一手测） |
-| iOS / iPadOS | ✅ Safari 访问后端地址，可「添加到主屏幕」全屏使用；Apple Pencil 压感依赖 iPadOS 13+ Safari Pointer Events（已按规范实现，**未在真机 iPad 上实测**） |
-| 独立原生安装包 | ⚠️ **本仓库未包含 APK / IPA / EXE 构建产物**。后端是 Python/FastAPI，手机端需要能访问该后端（同 Wi-Fi 或公网部署）。项目 `/api/info` 预留了 Tauri（Windows 外壳）与 Capacitor（Android/iOS 外壳）的平台标识，后续可作为打包方向；壳内仍需解决 Python 后端的承载方式（内置或远程）。 |
-| 离线 | 🔌 前端静态资源由 Service Worker 缓存；手写绘制可离线进行，但保存/合成/导出需要连接后端。 |
-
-**未在真实设备/服务上验证的项**：Apple Pencil 实机压感、安卓 S Pen 实机、Wacom 数位板实机、真实 AI 服务端点、Tesseract 对真实手写照片的识别准确率（仅用合成印刷样张测试）、大字符集（GBK/CJK 全量）的完整构建耗时（建议先用常用字/自定义字符集分批构建；完整 IDS 下载后合成 2 万字属于可预期但未做性能基准的场景）。
-
----
-
-## 8. 目录结构
-
-```text
-inkfont-studio/
-├── fontstudio/            # FastAPI 后端
-│   ├── app.py             # 路由与请求模型（/api/*）
-│   ├── config.py          # 路径、环境变量、回退字体探测
-│   ├── storage.py         # 项目/字形/变体 JSON 存储
-│   ├── strokes.py         # 压感折线 → 多边形轮廓、变换
-│   ├── charsets.py        # latin / cjk_punct / kana / gb2312 / gbk / cjk / all
-│   ├── ids_data.py        # IDS 表读取、拆解、位置解析
-│   ├── synth.py           # 部件合成、位置变体选择、解释、部件库
-│   ├── fallback.py        # 系统 CJK 字体回退（fontTools 读取）
-│   ├── imaging.py         # 图片解码、网格/自动切字、OCR、轮廓描摹
-│   ├── ai.py              # 可选 AI 补全客户端（HTTP 契约）
-│   └── fontbuilder.py     # TTF/WOFF 构建、GSUB rand/calt、报告
-├── web/                   # 原生 JS PWA（无构建步骤）
-│   ├── index.html / styles.css / app.js
-│   ├── manifest.webmanifest / sw.js / icons/
-├── scripts/
-│   ├── download_ids.py    # 下载完整 IDS（GPLv2 数据，运行期获取，不入库）
-│   └── demo.py            # 生成演示项目与演示字体
-├── data/ids_sample.tsv    # 72 条内置样例（完整 data/ids.tsv 被忽略）
-├── examples/              # 演示笔画、演示字体、预览图
-├── tests/                 # pytest（16 个用例）
-├── server.py              # python server.py / uvicorn server:app
-├── requirements.txt / requirements-dev.txt
-├── LICENSE                # MITNC-1.1（版权署名 A-A-RON01）
-├── THIRD_PARTY_NOTICES.md
-└── README.md
+```
+fontstudio/              Python 后端
+  app.py                 FastAPI 路由
+  strokes.py             压感 + 笔画方向笔锋轮廓
+  synth.py               IDS 结构拆解、位置形态选择、部首借用、合成
+  stylefill.py           内置本地 AI 风格学习与风格迁移
+  imaging.py             切字、RapidOCR/Tesseract OCR、位图描摹
+  ai.py                  本地引擎 + 可选外部 HTTP 模型适配
+  fontbuilder.py         TTF/WOFF 生成、GSUB rand/calt、风格补全集成
+  storage.py / charsets.py / ids_data.py / fallback.py
+web/                     原生 JS PWA（手写/照片/部件/AI/微调/导出）
+desktop/                 PyWebView 启动器 + PyInstaller spec
+mobile/                  Capacitor 6 配置与 npm 脚本（android/ios 生成物不入库）
+scripts/                 IDS 下载、演示、移动端同步、原生工程补丁
+tests/                   pytest 用例（21 个）
+data/ids_sample.tsv      72 条手写 IDS 样例（完整表运行时下载，不入库）
+examples/                演示笔画数据与演示字体
+docs/screenshots/        界面截图
+.github/workflows/       桌面三端、Android APK、iOS 模拟器构建工作流
 ```
 
 ---
 
-## 9. API 速览
+## 八、已知边界
 
-| 方法 | 路径 | 作用 |
-| --- | --- | --- |
-| GET | `/api/health` | 健康检查 |
-| GET | `/api/info` | 版本、字符集列表、IDS 是否完整、回退字体、AI/OCR 状态 |
-| GET/POST | `/api/projects` | 列出/新建工程 |
-| GET/PATCH/DELETE | `/api/projects/{pid}` | 读取/改名与设置/删除工程 |
-| GET | `/api/projects/{pid}/glyphs` | 字形与变体摘要 |
-| POST | `/api/projects/{pid}/glyphs/{ch}` | 保存一个手写/照片字形变体（自动生成轮廓） |
-| PUT/DELETE | `/api/projects/{pid}/glyphs/{ch}/variants/{vid}` | 微调（变换、位置、备注等）/ 删除变体 |
-| POST | `/api/projects/{pid}/glyphs/{ch}/variants/{vid}/reverse` | 将指定笔画的点序反向（`{"stroke": 0}`） |
-| POST | `/api/projects/{pid}/synthesize` | 按字符列表或字符集批量 IDS 合成 |
-| GET | `/api/projects/{pid}/explain/{ch}` | 查看某字的 IDS 拆解、部件是否就位 |
-| GET | `/api/projects/{pid}/components` | 当前部件库（按字符+位置可用的变体） |
-| GET | `/api/idinfo/{ch}` | 查询单个字符的 IDS 原始信息 |
-| POST | `/api/projects/{pid}/photo/segment` | 上传照片并切字（multipart） |
-| POST | `/api/projects/{pid}/photo/import` | 将选中的字格描摹入库 |
-| GET | `/api/ai/status` | AI 补全配置状态 |
-| POST | `/api/projects/{pid}/ai/complete` | 调用外部 AI 补全接口 |
-| POST | `/api/projects/{pid}/build` | 构建 TTF/WOFF 字体并返回统计与下载链接 |
-| GET | `/api/fonts/{pid}/{filename}` | 下载字体文件、WOFF 或报告 JSON |
+- **系统基础字体**：本地风格补全、hybrid 与系统回退依赖机器上的 CJK 字体（如 Noto CJK、微软雅黑、苹方）。若导出字体用于商业再分发，请核对基础字体的许可；也可以关闭回退与本地风格补全，只打包自己的手写字形。
+- **完整 IDS 表**：上游为 GPLv2 数据，不随 MITNC 仓库分发；不下载时内置 72 条样例仅覆盖常见字。
+- **OCR**：RapidOCR 对工整手写/印刷体效果最好；潦草手写请用模板预填并在字格中手动修改。
+- **`rand` 特性**：不同排版引擎支持不一致；`calt` 在主流浏览器中生效更稳定。
+- **本机构建限制**：如「跨平台说明」所述，APK/IPA/EXE 由 GitHub Actions 在对应系统构建，本机 Linux 容器未安装 Android SDK/Xcode，未做安装包实机验收。
 
 ---
 
-## 10. 许可（MITNC-1.1）
+## 许可
 
-- 本仓库**源代码**采用 **MIT + No Capture License (MITNC-1.1)**，SPDX：`LicenseRef-MITNC-1.1`。版权行已按模板改为 `Copyright (c) 2026 A-A-RON01`，其余条款保持官方原文（见 `LICENSE`）。
-- 它**不是 OSI 认可的开源协议**，官方标题即写明 *Source-Available License (Not OSI Open Source)*；对未被排除的主体，权利与 MIT 基本一致：可免费使用、复制、修改、合并、发布、分发、再许可和/或销售，但必须保留版权声明、完整许可文本、SPDX 标识与归属信息（Section 1）。
-- **Excluded Party**（Section 2）：指对公开第三方作品训练/后训练/委托训练通用或基础 AI 模型，且（i）对外公开模型通过策略/分类器/能力上限压制合法的科研（含 AI/ML 预训练、架构、分词器、优化器、扩展研究）而保留内部不受限版本；或（ii）对外仅以邀请/审查/政府指定/独家伙伴方式提供前沿通用模型或能力档位，同时不按公开、非歧视条款向公众提供实质同等能力的主体，及其控制集团、代理人、相关托管/分发中间商。被排除主体的使用许可自触发起终止，公开可验证地纠正连续 30 天后可自动恢复后续版本的权利。
-- 与 NC（非商用）的区别：MITNC **不禁止一般商业使用**；它限制的是上述特定 AI 基础模型主体的「抓取/训练/蒸馏/评测/生成」等行为。若你需要的是「禁止一切商业使用」，MITNC 并不等价于 CC BY-NC；本仓库不另行附加 NC 条款。
-- 第三方数据：完整 IDS 表来自 [cjkvi-ids](https://github.com/cjkvi/cjkvi-ids)（基于 CHISE），上游为 **GPLv2**，因此**不随本仓库分发**，由 `scripts/download_ids.py` 在运行期下载到被忽略的 `data/ids.tsv`。仓库内只包含自写的 72 条样例 `data/ids_sample.tsv`。更多见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-- 用户导出的自有字体：用户自己的字形数据归用户所有；若开启系统回退/混合补全，成品中来自回退字体的部分需遵守该字体的许可。
+源代码以 **MITNC-1.1** 许可发布（Source-Available License，非 OSI 开源；全文见 [`LICENSE`](LICENSE)，`SPDX-License-Identifier: LicenseRef-MITNC-1.1`）。
 
----
-
-## 11. 致谢与参考
-
-- IDS 数据：[cjkvi/cjkvi-ids](https://github.com/cjkvi/cjkvi-ids)（GPLv2，运行期下载）
-- MITNC 模板：[the-shop/mitnc](https://github.com/the-shop/mitnc)
-- 字体技术：[fontTools](https://fonttools.readthedocs.io/)、HarfBuzz、OpenCV、FastAPI
+- 第三方组件/数据（cjkvi-ids GPLv2、RapidOCR/PP-OCRv4 Apache-2.0、Tesseract Apache-2.0、系统字体、Python 依赖等）各自遵循上游许可，详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+- 用户手写、拍摄、微调或部件合成的字形权利归用户所有；开启回退/本地风格补全时，导出成品中来自系统字体的部分需遵守对应字体许可。

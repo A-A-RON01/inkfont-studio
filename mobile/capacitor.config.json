@@ -1,0 +1,17 @@
+{
+  "appId": "studio.inkfont.app",
+  "appName": "InkFont Studio",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": false
+    }
+  }
+}

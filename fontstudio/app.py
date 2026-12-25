@@ -12,12 +12,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, ai, charsets, imaging, storage, synth
+from . import __version__, ai, charsets, imaging, storage, stylefill, synth
 from .config import FONTS_DIR, PROJECTS_DIR, WEB_DIR, ai_enabled, find_fallback_font
 from .fallback import get_fallback
 from .fontbuilder import build_font
 from .ids_data import DB, ids_source_info
-from .strokes import contours_from_strokes, variant_contours
+from .strokes import clean_brush, contours_from_strokes, variant_contours
 
 app = FastAPI(title="InkFont Studio", version=__version__)
 app.add_middleware(
@@ -67,7 +67,7 @@ def _summary(project: dict) -> dict:
     return {
         "chars": len(project.get("glyphs", {})),
         "variants": variants_total,
-        "by_source": {k: counts.get(k, 0) for k in ("hand", "photo", "ai", "component", "hybrid", "system")},
+        "by_source": {k: counts.get(k, 0) for k in ("hand", "photo", "ai", "style", "component", "hybrid", "system")},
     }
 
 
@@ -119,18 +119,15 @@ def health():
 def info():
     fb_path = find_fallback_font()
     fb = get_fallback(fb_path)
-    try:
-        ocr_langs = imaging._tesseract_langs()
-    except Exception:
-        ocr_langs = None
+    ocr_info = imaging.ocr_engine_info()
     return {
         "version": __version__,
         "charsets": charsets.charset_info(),
         "ids": ids_source_info(),
         "fallback": {"path": fb_path, "available": fb.available},
         "ai": ai.status(),
-        "ocr": {"available": bool(ocr_langs), "langs": ocr_langs or ""},
-        "platforms": ["Web/PWA (Android/iOS/Windows)", "Tauri (Windows)", "Capacitor (Android/iOS)"],
+        "ocr": ocr_info,
+        "platforms": ["Web/PWA (Android/iOS/Windows)", "Windows 桌面壳 (PyWebView)", "Android/iOS 封壳 (Capacitor)"],
     }
 
 
@@ -172,7 +169,7 @@ def project_update(pid: str, body: dict):
                     s[k] = int(v)
                 except Exception:
                     pass
-            elif k in ("synth_enabled", "fallback_enabled"):
+            elif k in ("synth_enabled", "fallback_enabled", "style_fill_enabled"):
                 s[k] = bool(v)
     storage.save_project(p)
     p["summary"] = _summary(p)
@@ -216,8 +213,9 @@ def glyph_add_variant(pid: str, ch: str, body: dict):
     p = _load(pid)
     strokes = _clean_strokes(body.get("strokes"))
     contours = body.get("contours") or []
+    brush = clean_brush(body.get("brush_style", body.get("brush", "pen")))
     if not contours and strokes:
-        contours = contours_from_strokes(strokes)
+        contours = contours_from_strokes(strokes, brush)
     if not contours:
         raise HTTPException(400, "没有有效的笔画或轮廓")
     v = storage.add_variant(p, ch, {
@@ -225,11 +223,13 @@ def glyph_add_variant(pid: str, ch: str, body: dict):
         "strokes": strokes,
         "contours": contours if body.get("contours") else [],  # strokes are source of truth; outlines recomputed
         "width": body.get("width", 0.07),
+        "brush": brush,
         "advance": body.get("advance"),
         "position": body.get("position", "default"),
         "transform": _clean_transform(body.get("transform")),
         "auto": bool(body.get("auto", False)),
         "note": body.get("note", ""),
+        "engine": body.get("engine"),
     })
     storage.save_project(p)
     return {"ok": True, "variant": v, "summary": _summary(p)}
@@ -244,6 +244,10 @@ def glyph_update_variant(pid: str, ch: str, vid: str, body: dict):
     if "strokes" in body:
         v["strokes"] = _clean_strokes(body.get("strokes"))
         v["contours"] = []  # strokes are source of truth again
+    if "brush" in body or "brush_style" in body:
+        v["brush"] = clean_brush(body.get("brush_style", body.get("brush")))
+        if v.get("strokes"):
+            v["contours"] = []
     if "contours" in body and body["contours"]:
         v["contours"] = body["contours"]
     if "width" in body:
@@ -390,7 +394,7 @@ def photo_import(pid: str, body: dict):
 
 
 # ---------------------------------------------------------------------------
-# AI completion
+# AI completion / local style engine / coverage
 # ---------------------------------------------------------------------------
 @app.get("/api/ai/status")
 def ai_status():
@@ -402,14 +406,89 @@ def ai_complete(pid: str, body: dict):
     p = _load(pid)
     chars = _chars_from_body(body)
     if not chars:
-        raise HTTPException(400, "请提供要补全的字符")
-    if len(chars) > 200:
-        raise HTTPException(400, "一次最多补全 200 个字符")
-    res = ai.complete_with_ai(p, chars)
+        raise HTTPException(400, "请提供要补全的字符（chars 或 charset）")
+    if len(chars) > 3000:
+        chars = chars[:3000]
+    overrides = body.get("overrides") if isinstance(body.get("overrides"), dict) else None
+    use_ids = bool(body.get("use_ids", True))
+    force_local = bool(body.get("force_local", False))
+    skip_existing = body.get("skip_existing")
+    if skip_existing is None:
+        skip_existing = "charset" in body and "chars" not in body
+    res = ai.complete_with_ai(p, chars, overrides=overrides, use_ids=use_ids, force_local=force_local,
+                              skip_existing=bool(skip_existing))
     if res.get("ok"):
         storage.save_project(p)
         res["summary"] = _summary(p)
     return res
+
+
+@app.get("/api/projects/{pid}/style/analyze")
+def style_analyze(pid: str):
+    p = _load(pid)
+    info = stylefill.analyze_style(p)
+    fb = get_fallback(p.get("settings", {}).get("fallback_font"))
+    info["fallback_available"] = bool(fb.available)
+    return info
+
+
+@app.post("/api/projects/{pid}/style/complete")
+def style_complete(pid: str, body: dict):
+    p = _load(pid)
+    chars = _chars_from_body(body)
+    if not chars:
+        raise HTTPException(400, "请提供要补全的字符（chars 或 charset）")
+    if len(chars) > 3000:
+        chars = chars[:3000]
+    overrides = body.get("overrides") if isinstance(body.get("overrides"), dict) else None
+    skip_existing = body.get("skip_existing")
+    if skip_existing is None:
+        skip_existing = "charset" in body and "chars" not in body
+    res = ai.complete_with_ai(p, chars, overrides=overrides, use_ids=bool(body.get("use_ids", True)),
+                              force_local=True, skip_existing=bool(skip_existing))
+    if res.get("ok"):
+        storage.save_project(p)
+        res["summary"] = _summary(p)
+    return res
+
+
+@app.get("/api/projects/{pid}/coverage")
+def coverage(pid: str, charset: str = "gb2312"):
+    p = _load(pid)
+    chars = list(charsets.get_charset(charset))
+    counts = Counter()
+    preferred = []   # letters / digits / CJK first, punctuation only when those are done
+    others = []
+    for ch in chars:
+        g = (p.get("glyphs") or {}).get(ch)
+        vs = g.get("variants", []) if g else []
+        if any(not v.get("auto") and v.get("source") != "system" for v in vs):
+            counts["manual"] += 1
+            continue
+        if charsets.is_cjk(ch) or ("a" <= ch <= "z") or ("A" <= ch <= "Z") or ("0" <= ch <= "9"):
+            if len(preferred) < 80:
+                preferred.append(ch)
+        elif not ch.isspace() and len(others) < 80:
+            others.append(ch)
+        if any(v.get("source") in ("component", "hybrid") for v in vs):
+            counts["component"] += 1
+        elif any(v.get("source") == "style" or v.get("engine") == "local_style" for v in vs):
+            counts["style"] += 1
+        else:
+            counts["missing"] += 1
+    next_unwritten = preferred if preferred else others
+    fb = get_fallback(p.get("settings", {}).get("fallback_font"))
+    return {
+        "charset": charset,
+        "total": len(chars),
+        "manual": counts["manual"],
+        "component": counts["component"],
+        "style": counts["style"],
+        "missing": counts["missing"],
+        "covered": counts["manual"] + counts["component"] + counts["style"],
+        "fallback_available": bool(fb.available),
+        "next_unwritten": "".join(next_unwritten),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -432,6 +511,7 @@ def build(pid: str, body: dict):
             include_fallback=body.get("include_fallback"),
             allow_hybrid=bool(body.get("allow_hybrid", True)),
             variants_max=body.get("variants_max"),
+            style_fill=body.get("style_fill"),
         )
     except Exception as e:
         raise HTTPException(500, f"生成字体失败: {e}")

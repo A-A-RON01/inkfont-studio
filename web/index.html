@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#c4432b">
-  <meta name="description" content="InkFont Studio — 把亲手写的字变成可安装的电脑字体：压感手写、照片识别、部首推广、多字形变体、AI 补全接口。">
+  <meta name="description" content="InkFont Studio — 把亲手写的字变成可安装的电脑字体：压感手写、RapidOCR 照片识别、IDS 部首位置推广、内置本地 AI 风格补全、多字形变体与全字库覆盖。">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="InkFont">
@@ -13,6 +13,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
   <title>InkFont Studio · 手写字体工坊</title>
+  <meta name="version" content="0.2.0">
 </head>
 <body>
 <div class="app" id="app">
@@ -49,7 +50,7 @@
       </button>
       <button class="nav-item" data-tab="ai">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/></svg>
-        <span class="nav-label">AI 补全</span><small>可接外部模型</small>
+        <span class="nav-label">AI 补全</span><small>本地引擎 · 可选外部</small>
       </button>
       <button class="nav-item" data-tab="tune">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M18.5 7H20M4 17h1.5M11 17h9"/><circle cx="15.5" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg>
@@ -70,8 +71,9 @@
       </div>
       <div class="meta-lines">
         <div>IDS 库 <span id="metaIds">加载中…</span></div>
-        <div>AI 端点 <span id="metaAi">…</span></div>
+        <div>AI 引擎 <span id="metaAi">…</span></div>
         <div>系统回退字体 <span id="metaFallback">…</span></div>
+        <div>后端服务 <button id="serverSettingBtn" class="link-btn" type="button">本机</button></div>
       </div>
     </div>
   </aside>
@@ -82,7 +84,7 @@
       <header class="view-head">
         <p class="eyebrow">STEP 01 · 手写捕捉</p>
         <h2>在米字格里写下你的字形</h2>
-        <p class="lead">支持鼠标、手指、Wacom 数位板、Apple Pencil 与安卓触控笔：压感逐点写进笔画粗细，笔顺与方向也会被记录。</p>
+        <p class="lead">支持鼠标、手指、Wacom 数位板、Apple Pencil 与安卓触控笔：压感逐点写进笔画粗细，笔顺与方向也会被记录；选择笔锋类型（硬笔 / 毛笔 / 马克笔）后，起笔顿挫与收笔出锋由笔画方向和压力共同决定，反转笔画会真正改变轮廓。</p>
       </header>
 
       <div class="grid-2 write-grid">
@@ -116,6 +118,14 @@
               <label for="widthSlider">基础笔宽 <output id="widthVal">0.070</output></label>
               <input id="widthSlider" type="range" min="0.02" max="0.16" step="0.005" value="0.07">
             </div>
+            <div class="tool-group brush-group">
+              <label for="brushStyle">笔锋类型</label>
+              <select id="brushStyle" aria-label="笔锋类型">
+                <option value="pen">硬笔（起笔顿 · 收笔收）</option>
+                <option value="brush">毛笔（起笔重 · 收笔出锋）</option>
+                <option value="marker">马克笔（等宽）</option>
+              </select>
+            </div>
             <label class="switch" title="关闭后所有采样点按 0.5 压力计算">
               <input id="pressureToggle" type="checkbox" checked>
               <span class="slider"></span>
@@ -140,6 +150,10 @@
             <div class="add-row">
               <input id="queueInput" maxlength="200" placeholder="输入多个字，如：永 好 学 A 1">
               <button id="queueAddBtn" class="btn ghost small">添加</button>
+            </div>
+            <div class="add-row" style="margin-top:8px">
+              <select id="queueCharset" aria-label="按字库载入未写字符"></select>
+              <button id="queueLoadBtn" class="btn ghost small" title="把该字库中尚未手写的字加载到书写队列">载入未写字</button>
             </div>
             <div id="queueChips" class="chips"></div>
             <div class="queue-nav">
@@ -166,8 +180,9 @@
             <h3>小提示</h3>
             <ul class="tips">
               <li>先写偏旁：<b>氵</b>（左部）、<b>艹</b>（上部）、<b>亻</b>（左部），再到「部件推广」一键合成几千字。</li>
-              <li>同一个字可以用不同位置、不同形态写多遍，导出时就会成为多个字形变体。</li>
-              <li>Apple Pencil / S Pen / Wacom 通过浏览器 Pointer Events 上报压力；手指和鼠标按 0.5 处理。</li>
+              <li>同一个字可以用不同位置、不同形态写多遍，导出时就会成为多个字形变体，并随机/轮换出现。</li>
+              <li>偏旁不必括号里的写法：写「水」会自动借为「氵」，写「心」会自动借为「忄/⺗」，写「手」会自动借为「扌」等，共 20+ 组常见对应。</li>
+              <li>Apple Pencil / S Pen / 安卓笔 / Wacom 通过浏览器 Pointer Events 上报压力；手指和鼠标按 0.5 处理。</li>
             </ul>
           </div>
         </div>
@@ -179,7 +194,7 @@
       <header class="view-head">
         <p class="eyebrow">STEP 02 · 照片识别</p>
         <h2>导入纸稿照片，自动切字并描摹成矢量</h2>
-        <p class="lead">把写好的一页字拍下来上传：网格或自动连通域切分，按模板或本地 OCR 预填字符，逐格校对后导入为字形。每个字格可标记部件位置。</p>
+        <p class="lead">把写好的一页字拍下来上传：网格或自动连通域切分，默认用内置 RapidOCR（PP-OCRv4，本地离线，无需安装 Tesseract）识别中英文与数字并自动矢量化描摹，逐格校对后导入。每个字格可标记部件位置。</p>
       </header>
 
       <div class="grid-2 photo-grid">
@@ -219,8 +234,8 @@
             <input id="photoTemplate" placeholder="例如：永和九年岁在癸丑 —— 与切出的格子从左到右、从上到下对应">
           </div>
           <label class="check">
-            <input id="photoOcr" type="checkbox">
-            <span>用本地 Tesseract OCR 预识别未填写的格子（需安装 tesseract；中文手写识别率有限）</span>
+            <input id="photoOcr" type="checkbox" checked>
+            <span>用内置 RapidOCR 自动识别未预填的格子（本地离线；中文 / 英文 / 数字；识别不准可手动改正）</span>
           </label>
           <button id="segmentBtn" class="btn primary block" disabled>开始切字</button>
           <p class="hint" id="photoEngineHint"></p>
@@ -246,7 +261,7 @@
       <header class="view-head">
         <p class="eyebrow">STEP 03 · 部件推广</p>
         <h2>写少量部首，按 IDS 结构推广到整个字库</h2>
-        <p class="lead">系统把汉字拆成 IDS 结构树（如 好 = ⿰女 子、花 = ⿱艹 化），按每个部件所在位置（左、右、上、下、内、包围…）挑选对应形态的部件并缩放拼合。同一个部件在不同位置可以写不同的字形。</p>
+        <p class="lead">系统把汉字拆成 IDS 结构树（如 好 = ⿰女 子、花 = ⿱艹 化），按每个部件所在位置（左、右、上、下、内、包围…）挑选对应形态的部件并缩放拼合。同一个部件在不同位置写不同形态时自动优先用对应位置；没单独写的位置形态会按「氵←水、忄←心、扌←手」等 20+ 组常见对应自动借用并缩放变形。</p>
       </header>
 
       <div class="grid-2">
@@ -296,32 +311,57 @@
     <section id="view-ai" class="view">
       <header class="view-head">
         <p class="eyebrow">STEP 04 · AI 补全</p>
-        <h2>接入外部字形生成模型，按你的风格补全未写的字</h2>
-        <p class="lead">InkFont Studio 不内置大模型。这里提供一个可插拔的 HTTP 适配器：把你的手写字形轮廓作为风格参考发给模型，返回的 PNG 会被自动阈值化、描摹成矢量并保存为 AI 字形。</p>
+        <h2>写少量字，内置 AI 按你的风格补全整个字库</h2>
+        <p class="lead">内置本地风格引擎（离线、无需密钥）：从你的手写字学习倾斜、笔宽、宽高比与手写质感，把任意未写字符转成你的风格；汉字会先用 IDS 部件合成，合成不了的再用本地风格迁移，最后才回退系统字体。也可以额外配置外部字形生成模型端点。</p>
       </header>
 
       <div class="grid-2">
         <div class="card">
           <div class="card-head"><h3>补全字符</h3><span class="pill" id="aiStatusPill">状态</span></div>
-          <div id="aiStatusBox" class="status-box">正在读取 AI 配置…</div>
+          <div id="aiStatusBox" class="status-box">正在读取 AI 引擎…</div>
+          <div id="aiStyleBox" class="status-box" style="margin-top:8px">尚未从当前项目学习到风格参数（至少手写 2 个字后自动学习）。</div>
           <div class="field">
-            <label for="aiChars">要补全的字符</label>
-            <textarea id="aiChars" rows="4" placeholder="例如：晴 清 情 请 青（一次最多 200 字）"></textarea>
+            <label for="aiScope">补全范围</label>
+            <select id="aiScope">
+              <option value="custom">只补全下方输入的字符</option>
+              <option value="charset">整个字符集（自动跳过已手写的字）</option>
+            </select>
           </div>
-          <button id="aiRunBtn" class="btn primary block">调用 AI 补全</button>
+          <div class="field" id="aiCharsetWrap" style="display:none">
+            <label for="aiCharset">字符集</label>
+            <select id="aiCharset"></select>
+            <p class="hint" id="aiCharsetHint"></p>
+          </div>
+          <div class="field" id="aiCustomWrap">
+            <label for="aiChars">要补全的字符</label>
+            <textarea id="aiChars" rows="4" placeholder="例如：晴 清 情 请 青 2026 ABC（也可整段粘贴）"></textarea>
+          </div>
+          <label class="check">
+            <input id="aiUseIds" type="checkbox" checked>
+            <span>汉字优先用 IDS 部件合成，合成不了的再用本地 AI 风格迁移</span>
+          </label>
+          <button id="aiRunBtn" class="btn primary block">AI 补全</button>
           <div id="aiResult" class="result-line"></div>
-          <p class="hint">未配置端点时按钮会直接给出提示；你也可以先用「部件推广」做离线结构补全。</p>
+          <p class="hint">不会覆盖已有手写字形；自动生成的字符可以随时重跑，或在「微调管理」里单独修改、删除。一次最多 3000 字，整份大字符集可多次补全。</p>
         </div>
 
         <div class="card">
-          <h3>如何接入</h3>
-          <p>设置环境变量后重启 InkFont Studio：</p>
-          <pre class="code">INKFONT_AI_BASE_URL=http://127.0.0.1:8188
+          <h3>双引擎：本地风格引擎 + 可选外部模型</h3>
+          <p><b>本地 AI 风格引擎（默认启用）</b>：完全离线，从当前项目的手写/照片字形估计风格参数，把系统基础字形的轮廓经过宽高比调整、倾斜切变、有符号距离场（SDF）笔宽调节以及受控的手写质感扰动后重新描摹成矢量轮廓，保存为 <span class="src style">本地风格</span> 自动字形。</p>
+          <ul class="tips">
+            <li>手写样本越多（建议 ≥ 10 个不同结构的字），倾斜、笔宽与质感估计越准确。</li>
+            <li>支持中文、拉丁字母、数字、假名与符号：只要系统基础字体里有字形就能转成你的风格。</li>
+            <li>导出时会自动对「仍缺字形」的字符做本地风格补全，再回退系统字体。</li>
+          </ul>
+          <details class="adv-box">
+            <summary>可选：接入外部字形生成模型端点</summary>
+            <p>设置环境变量后重启 InkFont Studio：</p>
+            <pre class="code">INKFONT_AI_BASE_URL=http://127.0.0.1:8188
 INKFONT_AI_API_KEY=...   # 可选
 INKFONT_AI_MODEL=...     # 可选
 python server.py</pre>
-          <p>适配器会向你配置的端点发送 <code>POST /complete</code>：</p>
-          <pre class="code">{
+            <p>适配器会向你配置的端点发送 <code>POST /complete</code>：</p>
+            <pre class="code">{
   "task": "glyph_style_transfer",
   "chars": ["晴", "清"],
   "style_refs": [
@@ -330,11 +370,12 @@ python server.py</pre>
   "canvas": 512,
   "format": "png_base64"
 }</pre>
-          <p>端点返回以下任一格式即可（白底黑字 PNG 的 base64）：</p>
-          <pre class="code">{"glyphs": {"晴": "&lt;base64 png&gt;"}}
+            <p>端点返回以下任一格式即可（白底黑字 PNG 的 base64）：</p>
+            <pre class="code">{"glyphs": {"晴": "&lt;base64 png&gt;"}}
 // 或
 {"images": [{"char": "晴", "image_base64": "..."}]}</pre>
-          <p class="hint">可对接本地 ComfyUI / 自训练字形模型，或任意云端模型网关。</p>
+            <p class="hint">外部端点不可用时自动回退到本地风格引擎。可对接本地 ComfyUI / 自训练字形模型，或任意云端模型网关。</p>
+          </details>
         </div>
       </div>
     </section>
@@ -354,7 +395,7 @@ python server.py</pre>
           <div class="filter-chips" id="tuneFilters">
             <button data-f="all" class="active">全部</button>
             <button data-f="manual">手写/照片/AI</button>
-            <button data-f="auto">部件合成</button>
+            <button data-f="auto">部件 / 本地AI</button>
           </div>
           <div id="tuneCharList" class="char-grid empty-state">项目里还没有字形。</div>
         </div>
@@ -389,7 +430,7 @@ python server.py</pre>
       <header class="view-head">
         <p class="eyebrow">STEP 06 · 导出字体</p>
         <h2>打包成可安装的 TTF / WOFF 字体</h2>
-        <p class="lead">按字表逐字收集你的字形：手写 / 照片 / AI 变体优先，其次是部件推广字形，最后才用系统字体回退补齐。每个字的所有变体会一起打包，并写入 OpenType 多字形特性。</p>
+        <p class="lead">按字表逐字收集你的字形：手写 / 照片 / 外部 AI 变体优先，其次是部件推广与本地风格补全，最后才用系统字体原样回退。每个字的所有变体会一起打包并写入 OpenType 多字形特性（rand 随机候选 / calt 相邻轮换）。</p>
       </header>
 
       <div class="grid-2">
@@ -414,7 +455,11 @@ python server.py</pre>
           </div>
           <label class="check">
             <input id="exportFallback" type="checkbox" checked>
-            <span>缺少字形时用系统字体回退补齐（混合模式，含自动合成）</span>
+            <span>缺少字形时补齐：先部件合成 / 本地 AI 风格补全，再系统字体回退</span>
+          </label>
+          <label class="check">
+            <input id="exportStyleFill" type="checkbox" checked>
+            <span>对仍缺字形的字符启用本地 AI 风格补全（转成你的手写风格）</span>
           </label>
           <button id="buildBtn" class="btn primary block">生成字体</button>
           <p class="hint">多字形会写入 OpenType <code>rand</code>（随机候选）与 <code>calt</code>（相邻相同字循环轮换）特性。不同排版引擎对 <code>rand</code> 支持不一，<code>calt</code> 在主流浏览器中稳定生效。</p>

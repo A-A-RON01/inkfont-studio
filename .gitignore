@@ -23,3 +23,11 @@ data/ids.txt
 Thumbs.db
 .idea/
 .vscode/
+
+# Desktop / mobile build outputs
+build/
+dist/
+mobile/node_modules/
+mobile/www/
+mobile/android/
+mobile/ios/

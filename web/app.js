@@ -36,9 +36,16 @@ const IDS_OP_LABELS = {
   '⿸': '左上包围结构', '⿹': '右上包围结构', '⿺': '左下包围结构', '⿻': '叠加结构',
 };
 const SOURCE_LABEL = {
-  hand: '手写', photo: '照片', ai: 'AI', component: '部件合成', hybrid: '混合合成',
+  hand: '手写', photo: '照片', ai: 'AI', style: '本地 AI', component: '部件合成', hybrid: '混合合成',
   system: '系统', fallback: '回退', manual: '手写',
 };
+const BRUSH_PRESETS = { pen: [1.16, 0.88, 1.0], brush: [1.48, 0.44, 1.0], marker: [1, 1, 1] };
+function brushDirFactor(t, brush) {
+  if (!brush || brush === 'marker') return 1;
+  const pr = BRUSH_PRESETS[brush] || BRUSH_PRESETS.pen;
+  t = clamp(t, 0, 1);
+  return clamp(pr[2] + (pr[0] - pr[2]) * Math.pow(1 - t, 3) + (pr[1] - pr[2]) * t * t, 0.25, 1.8);
+}
 const QUICK_RADICALS = [
   ['氵', 'left'], ['亻', 'left'], ['扌', 'left'], ['讠', 'left'], ['忄', 'left'], ['阝', 'left'],
   ['艹', 'top'], ['宀', 'top'], ['竹', 'top'], ['雨', 'top'],
@@ -48,14 +55,24 @@ const QUICK_RADICALS = [
 const QUICK_MAP = Object.fromEntries(QUICK_RADICALS);
 const MAX_QUEUE = 800;
 
+function getApiBase() {
+  try { return (localStorage.getItem('inkfont.apiBase') || window.INKFONT_API_BASE || '').replace(/\/+$/, ''); }
+  catch (e) { return ''; }
+}
+function apiUrl(path) {
+  if (!path) return '';
+  return /^(https?:|blob:|data:)/.test(path) ? path : state.apiBase + path;
+}
+
 const state = {
+  apiBase: getApiBase(),
   info: null,
   projects: [],
   project: null,
   tab: 'write',
   write: {
     queue: ['永'], current: '永', drafts: new Map(), strokes: [], drawing: null,
-    positions: {}, width: 0.07, pressureOn: true, showOrder: true,
+    positions: {}, width: 0.07, pressureOn: true, showOrder: true, brush: 'pen',
   },
   photo: freshPhoto(),
   synth: { last: null },
@@ -105,7 +122,7 @@ async function api(path, opts = {}) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(opts.body);
   }
-  const res = await fetch(path, init);
+  const res = await fetch(apiUrl(path), init);
   let data = null;
   try { data = await res.json(); } catch (e) { /* non-json */ }
   if (!res.ok) {
@@ -137,6 +154,17 @@ function bindStaticEvents() {
     try { await openProject(e.target.value); } catch (err) { toast('打开项目失败：' + err.message, 'error'); }
   });
   $('#newProjectBtn').addEventListener('click', openNewProjectModal);
+  const serverBtn = $('#serverSettingBtn');
+  if (serverBtn) {
+    serverBtn.addEventListener('click', () => {
+      const cur = state.apiBase || '';
+      const val = window.prompt('后端服务地址（例如 http://192.168.1.20:8000；留空表示同源 / 本机）', cur);
+      if (val === null) return;
+      const clean = val.trim().replace(/\/+$/, '');
+      try { if (clean) localStorage.setItem('inkfont.apiBase', clean); else localStorage.removeItem('inkfont.apiBase'); } catch (e) {}
+      location.reload();
+    });
+  }
   $('#modalCancel').addEventListener('click', closeModal);
   $('#modalHost').addEventListener('click', (e) => { if (e.target === $('#modalHost')) closeModal(); });
   $('#modalOk').addEventListener('click', createProjectFromModal);
@@ -210,11 +238,15 @@ function fillPositionControls() {
 function renderInfoBits() {
   const info = state.info;
   if (!info) return;
+  const serverBtn = $('#serverSettingBtn');
+  if (serverBtn) serverBtn.textContent = state.apiBase || '本机';
   const ids = info.ids || {};
   const idsText = ids.is_full ? `${ids.entries} 条 · 完整` : `${ids.entries} 条 · 样例`;
   const idsEl = $('#metaIds'); idsEl.textContent = idsText; idsEl.title = (ids.hint || '') + ' ' + (ids.source || '');
   const ai = info.ai || {};
-  const aiEl = $('#metaAi'); aiEl.textContent = ai.enabled ? '已配置' : '未配置'; aiEl.title = ai.hint || '';
+  const aiEl = $('#metaAi');
+  aiEl.textContent = ai.local_available ? (ai.external_enabled ? '本地+外部' : '本地就绪') : (ai.enabled ? '外部已配置' : '不可用');
+  aiEl.title = ai.hint || '';
   const fb = info.fallback || {};
   const fbEl = $('#metaFallback');
   const fbName = fb.path ? String(fb.path).split(/[\\/]/).pop() : '未找到';
@@ -228,8 +260,8 @@ function renderInfoBits() {
   const ocr = info.ocr || {};
   const hint = $('#photoEngineHint');
   if (hint) hint.textContent = ocr.available
-    ? `本地 OCR 可用（tesseract · ${ocr.langs || '默认语言'}）`
-    : '未检测到 tesseract：OCR 选项会被静默跳过，可改用模板预填或自动切分 + 手动填字。';
+    ? `内置 OCR 可用：${ocr.engine || 'RapidOCR'}（${ocr.langs || '中文/英文/数字'}，本地离线${ocr.bundled ? '，已随包内置' : ''}）`
+    : '当前环境没有可用 OCR：可改用模板预填或自动切分 + 手动填字。';
 
   // charset selects
   const charsets = info.charsets || [];
@@ -244,6 +276,17 @@ function renderInfoBits() {
       '<option value="custom">自定义字符…</option>';
     if (charsets.some((c) => c.id === 'gb2312')) exportSel.value = 'gb2312';
   }
+  const qSel = $('#queueCharset');
+  if (qSel && !qSel.options.length) {
+    qSel.innerHTML = charsets.map((c) => `<option value="${esc(c.id)}">${esc(c.desc)} · ${c.count} 字</option>`).join('');
+    if (charsets.some((c) => c.id === 'gb2312')) qSel.value = 'gb2312';
+  }
+  const aiSel = $('#aiCharset');
+  if (aiSel && !aiSel.options.length) {
+    aiSel.innerHTML = charsets.map((c) => `<option value="${esc(c.id)}">${esc(c.desc)} · ${c.count} 字</option>`).join('');
+    if (charsets.some((c) => c.id === 'gb2312')) aiSel.value = 'gb2312';
+  }
+  updateAiCharsetHint();
   updateSynthCharsetHint();
   updateExportCharsetUI();
   renderAiStatus();
@@ -263,9 +306,16 @@ function updateExportCharsetUI() {
   const id = sel.value;
   $('#exportCustomWrap').classList.toggle('hidden', id !== 'custom');
   const n = charsetCount(id);
+  const fbOn = $('#exportFallback') ? $('#exportFallback').checked : true;
   $('#exportCharsetHint').textContent = id === 'custom'
     ? '只打包你在下方列出的字符（按输入顺序去重）。'
-    : `共 ${n} 个字符。未写且无法合成的字会按系统回退设置处理。`;
+    : `共 ${n} 个字符。每个字依次取：手写/照片/外部 AI → 部件合成 → 本地 AI 风格补全${fbOn ? ' → 系统字体回退' : ''}。`;
+}
+function updateAiCharsetHint() {
+  const sel = $('#aiCharset'); if (!sel) return;
+  const el = $('#aiCharsetHint'); if (!el) return;
+  const id = sel.value;
+  el.textContent = `共 ${charsetCount(id)} 个字符；已手写的字会跳过，其余优先部件合成、再本地 AI 风格补全（每次最多处理 3000 字，可重复点击处理完整个字符集）。`;
 }
 
 /* ----------------------------- project state ------------------------------ */
@@ -351,7 +401,7 @@ async function refreshProject(opts = {}) {
 function renderSummary() {
   const s = summaryOf(state.project);
   const src = s.by_source || {};
-  const hand = (src.hand || 0) + (src.photo || 0) + (src.ai || 0);
+  const hand = (src.hand || 0) + (src.photo || 0) + (src.ai || 0) + (src.style || 0);
   const auto = (src.component || 0) + (src.hybrid || 0);
   $('#sideTotal').textContent = `${s.chars || 0} 字`;
   $('#sideHand').textContent = hand;
@@ -379,6 +429,13 @@ function bindWriteEvents() {
     state.write.width = parseFloat(e.target.value);
     $('#widthVal').textContent = state.write.width.toFixed(3);
   });
+  $('#brushStyle').addEventListener('change', (e) => {
+    state.write.brush = e.target.value;
+    state.write.strokes.forEach((st) => { st.brush = state.write.brush; });
+    saveDraft();
+    drawWriteCanvas();
+  });
+  $('#queueLoadBtn').addEventListener('click', loadUnwrittenQueue);
   $('#pressureToggle').addEventListener('change', (e) => { state.write.pressureOn = e.target.checked; });
   $('#orderToggle').addEventListener('change', (e) => { state.write.showOrder = e.target.checked; drawWriteCanvas(); });
   $('#undoStrokeBtn').addEventListener('click', undoStroke);
@@ -432,6 +489,8 @@ function renderWriteAll() {
   }
   const posSel = $('#writePosition');
   posSel.value = state.write.positions[currentChar()] || suggestedPos(currentChar());
+  const brushSel = $('#brushStyle');
+  if (brushSel) brushSel.value = state.write.brush || 'pen';
   renderWriteHeader();
   renderQueue();
   renderQuickRadicals();
@@ -521,11 +580,28 @@ function stepChar(delta) {
   setWriteChar(state.write.queue[next]);
 }
 
+async function loadUnwrittenQueue() {
+  if (!state.project) return;
+  const cid = $('#queueCharset') ? $('#queueCharset').value : 'gb2312';
+  try {
+    const cov = await api(`${procChar()}/coverage?charset=${encodeURIComponent(cid)}`);
+    const next = Array.from(cov.next_unwritten || '').filter((c) => c && !/\s/.test(c));
+    if (!next.length) { toast('这个字库里没有可加载的未写字符（已全部手写）', '', 2600); return; }
+    saveDraft();
+    state.write.queue = next.slice(0, 50);
+    state.write.drafts = new Map();
+    state.write.strokes = [];
+    state.write.current = null;
+    setWriteChar(state.write.queue[0]);
+    toast(`已载入 ${state.write.queue.length} 个未写字（已手写 ${cov.manual} / ${cov.total}）`, 'success');
+  } catch (e) { toast('载入未写字失败：' + e.message, 'error'); }
+}
+
 function saveDraft() {
   const cur = state.write.current;
   if (!cur) return;
   if (state.write.strokes.length) {
-    state.write.drafts.set(cur, state.write.strokes.map((s) => ({ width: s.width, points: s.points.map((p) => [p[0], p[1], p[2]]) })));
+    state.write.drafts.set(cur, state.write.strokes.map((s) => ({ width: s.width, brush: s.brush || 'pen', points: s.points.map((p) => [p[0], p[1], p[2]]) })));
   } else {
     state.write.drafts.delete(cur);
   }
@@ -537,8 +613,10 @@ function setWriteChar(ch) {
   if (state.write.current && state.write.current !== ch) saveDraft();
   state.write.current = ch;
   const draft = state.write.drafts.get(ch);
-  state.write.strokes = draft ? draft.map((s) => ({ width: s.width, points: s.points.map((p) => [p[0], p[1], p[2]]) })) : [];
+  state.write.strokes = draft ? draft.map((s) => ({ width: s.width, brush: s.brush || 'pen', points: s.points.map((p) => [p[0], p[1], p[2]]) })) : [];
   state.write.drawing = null;
+  if (draft && draft[0] && draft[0].brush) state.write.brush = draft[0].brush;
+  const bs = $('#brushStyle'); if (bs) bs.value = state.write.brush || 'pen';
   const posSel = $('#writePosition');
   if (!posSel.querySelector(`option[value="${suggestedPos(ch)}"]`)) posSel.value = 'default';
   else posSel.value = suggestedPos(ch);
@@ -574,6 +652,7 @@ async function saveGlyph() {
       source: 'hand',
       strokes: state.write.strokes.map((s) => ({ width: s.width, points: s.points })),
       width: state.write.width,
+      brush_style: state.write.brush,
       position: $('#writePosition').value || 'default',
     };
     const res = await api(`${procChar()}/glyphs/${encodeURIComponent(ch)}`, { method: 'POST', body });
@@ -654,7 +733,7 @@ function onPointerDown(e) {
   const canvas = e.currentTarget;
   try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
   const p0 = pointerPos(e, canvas);
-  const stroke = { width: state.write.width, points: [p0] };
+  const stroke = { width: state.write.width, brush: state.write.brush, points: [p0] };
   state.write.strokes.push(stroke);
   state.write.drawing = { pointerId: e.pointerId, stroke };
   setPenBadge(e.pointerType, p0[2]);
@@ -742,15 +821,18 @@ function drawStroke(ctx, stroke, S, color = '#1c1a17') {
   const pts = stroke.points || [];
   if (!pts.length) return;
   const base = stroke.width || 0.07;
+  const brush = stroke.brush || 'pen';
+  const n = pts.length;
+  const df = (idx) => brushDirFactor(n <= 1 ? 0.5 : idx / (n - 1), brush);
   ctx.fillStyle = color; ctx.strokeStyle = color;
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  for (let i = 0; i < pts.length; i++) {
+  for (let i = 0; i < n; i++) {
     const [x, y, p] = pts[i];
     const cx = x * S, cy = (1 - y) * S;
-    const r = Math.max(0.6, S * base * pressureFactor(p) * 0.5);
+    const r = Math.max(0.6, S * base * pressureFactor(p) * df(i) * 0.5);
     if (i > 0) {
       const [px, py, pp] = pts[i - 1];
-      const w = S * base * (pressureFactor(p) + pressureFactor(pp)) * 0.5;
+      const w = S * base * (pressureFactor(p) * df(i) + pressureFactor(pp) * df(i - 1)) * 0.5;
       ctx.lineWidth = Math.max(1, w);
       ctx.beginPath();
       ctx.moveTo(px * S, (1 - py) * S);
@@ -859,6 +941,7 @@ function strokeToPolygon(stroke) {
   const CAP = 6;
   const pts = (stroke.points || []).filter((p) => p && p.length >= 2).map((p) => [Number(p[0]), Number(p[1]), p.length > 2 && p[2] != null ? clamp(Number(p[2]), 0, 1) : 0.5]);
   const base = Number(stroke.width) || 0.07;
+  const brush = stroke.brush || 'pen';
   if (!pts.length) return null;
   if (pts.length === 1) {
     const [x, y, pr] = pts[0];
@@ -879,7 +962,8 @@ function strokeToPolygon(stroke) {
     if (ln < 1e-9) { dx = 0; dy = 1; ln = 1; }
     const tx = dx / ln, ty = dy / ln;
     const nx = -ty, ny = tx;
-    const hw = 0.5 * base * pressureFactor(pr);
+    const df = brushDirFactor(n <= 1 ? 0.5 : i / (n - 1), brush);
+    const hw = 0.5 * base * pressureFactor(pr) * df;
     left.push([x + nx * hw, y + ny * hw]);
     right.push([x - nx * hw, y - ny * hw]);
     angles.push(Math.atan2(ny, nx));
@@ -887,7 +971,7 @@ function strokeToPolygon(stroke) {
   const poly = left.map((p) => [p[0], p[1]]);
   const aEnd = angles[n - 1];
   const [ex, ey, ep] = pts[n - 1];
-  const hwEnd = 0.5 * base * pressureFactor(ep);
+  const hwEnd = 0.5 * base * pressureFactor(ep) * brushDirFactor(1, brush);
   for (let k = 1; k < CAP; k++) {
     const ang = aEnd - Math.PI * k / CAP;
     poly.push([ex + hwEnd * Math.cos(ang), ey + hwEnd * Math.sin(ang)]);
@@ -895,7 +979,7 @@ function strokeToPolygon(stroke) {
   for (let i = right.length - 1; i >= 0; i--) poly.push([right[i][0], right[i][1]]);
   const aStart = angles[0];
   const [sx, sy, sp] = pts[0];
-  const hwStart = 0.5 * base * pressureFactor(sp);
+  const hwStart = 0.5 * base * pressureFactor(sp) * brushDirFactor(0, brush);
   for (let k = 1; k < CAP; k++) {
     const ang = aStart - Math.PI - Math.PI * k / CAP;
     poly.push([sx + hwStart * Math.cos(ang), sy + hwStart * Math.sin(ang)]);
@@ -1078,7 +1162,7 @@ function resetPhotoUI(skipState = false) {
   $('#photoStageWrap').classList.add('hidden');
   $('#photoInput').value = '';
   $('#photoTemplate').value = '';
-  $('#photoOcr').checked = false;
+  $('#photoOcr').checked = true;
   $('#tileGrid').className = 'tile-grid empty-state';
   $('#tileGrid').textContent = '上传照片并点击「开始切字」后，这里会出现可编辑的字格。';
   $('#tileCount').textContent = '0 个';
@@ -1093,8 +1177,8 @@ function resetPhotoUI(skipState = false) {
   $$('#photoMode button').forEach((b) => b.classList.toggle('active', b.dataset.mode === 'auto'));
   const ocr = state.info && state.info.ocr;
   if ($('#photoEngineHint')) $('#photoEngineHint').textContent = ocr && ocr.available
-    ? `本地 OCR 可用（tesseract · ${ocr.langs || '默认语言'}）`
-    : '未检测到 tesseract：OCR 选项会被静默跳过，可改用模板预填或自动切分 + 手动填字。';
+    ? `内置 OCR 可用：${ocr.engine || 'RapidOCR'}（${ocr.langs || '中文/英文/数字'}，本地离线${ocr.bundled ? '，已随包内置' : ''}）`
+    : '当前环境没有可用 OCR：可改用模板预填或自动切分 + 手动填字。';
 }
 
 function handlePhotoFile(file) {
@@ -1179,7 +1263,8 @@ async function runSegmentation() {
     ph.segmentation = res.segmentation || '';
     ph.tiles = (res.tiles || []).map((t) => ({
       index: t.index, bbox: t.bbox, char: t.char || '', method: t.method || null,
-      confidence: t.confidence ?? null, selected: true, position: 'default',
+      confidence: t.confidence ?? null, ocr_engine: t.ocr_engine || null,
+      selected: true, position: 'default',
     }));
     ph.highlight = -1;
     renderTiles();
@@ -1197,7 +1282,12 @@ async function runSegmentation() {
 
 function methodText(t) {
   if (t.method === 'template') return '模板预填';
-  if (t.method === 'ocr') return `OCR${t.confidence != null ? ' ' + Math.round(t.confidence) + '%' : ''}`;
+  if (t.method === 'ocr') {
+    let c = t.confidence;
+    if (c != null && c <= 1.0) c *= 100;
+    const eng = t.ocr_engine ? String(t.ocr_engine).split(' ')[0] : 'OCR';
+    return `${eng}${c != null ? ' ' + Math.round(c) + '%' : ''}`;
+  }
   return '';
 }
 
@@ -1465,8 +1555,8 @@ async function explainChar(raw) {
           <span class="leaf-char">${esc(l.char)}</span>
           <span class="leaf-pos">${esc(POS_SHORT[l.position] || l.position || '整体')}</span>
           ${l.available
-            ? `<span class="leaf-status ok">可用 · 来自 ${esc(l.from_variant)}（${esc(POS_SHORT[l.from_position] || '通用')}）</span>`
-            : `<span class="leaf-status miss">缺少这个位置的部件</span><button class="btn text small" data-write-char="${esc(l.char)}" data-write-pos="${esc(l.position || 'default')}">去写它 →</button>`}
+            ? `<span class="leaf-status ok">可用 · 来自 ${esc(l.from_variant)}（${esc(POS_SHORT[l.from_position] || '通用')}）${l.borrowed && l.from_char && l.from_char !== l.char ? ` · 借自「${esc(l.from_char)}」` : ''}${l.auto_form ? ' · 自动变形适配位置' : ''}</span>`
+            : `<span class="leaf-status miss">缺少这个位置的部件${l.equivalents && l.equivalents.length ? `（写 ${l.equivalents.map(esc).join(' / ')} 可自动借用）` : ''}</span><button class="btn text small" data-write-char="${esc(l.char)}" data-write-pos="${esc(l.position || 'default')}">去写它 →</button>`}
         </div>`).join('')}
       </div>`;
   } catch (err) {
@@ -1478,6 +1568,35 @@ async function explainChar(raw) {
 /* ================================== AI =================================== */
 function bindAiEvents() {
   $('#aiRunBtn').addEventListener('click', runAiCompletion);
+  $('#aiScope').addEventListener('change', updateAiScopeUI);
+  $('#aiCharset').addEventListener('change', updateAiCharsetHint);
+}
+
+function updateAiScopeUI() {
+  const isCharset = $('#aiScope').value === 'charset';
+  $('#aiCharsetWrap').style.display = isCharset ? '' : 'none';
+  $('#aiCustomWrap').style.display = isCharset ? 'none' : '';
+}
+
+async function loadStyleAnalysis() {
+  const box = $('#aiStyleBox');
+  if (!box || !state.project) return;
+  try {
+    const a = await api(`${procChar()}/style/analyze`);
+    if (!state.project) return;
+    if (!a.ready) {
+      box.className = 'status-box warn';
+      const need = Math.max(0, 2 - (a.sample_count || 0));
+      box.innerHTML = `<b>尚未从当前项目学到风格</b><br>已检测到 ${a.sample_count || 0} 个手写字形，再手写 ${need} 个即可自动估计倾斜、笔宽与质感；未就绪时会先用系统默认手写风格补全。`;
+      return;
+    }
+    const p = a.params || {};
+    box.className = 'status-box ok';
+    box.innerHTML = `<b>已从 ${a.sample_count} 个手写字学到你的风格</b><br>倾斜 ${Number(p.slant || 0).toFixed(2)} · 笔宽 ${(Number(p.thickness || 0) * 100).toFixed(1)}% 字高 · 宽高比 ${Number(p.aspect || 1).toFixed(2)} · 质感 ${Math.round(Number(p.roughness || 0) * 100)}% / 抖动 ${Math.round(Number(p.jitter || 0) * 100)}%`;
+  } catch (e) {
+    box.className = 'status-box warn';
+    box.textContent = '读取本地风格参数失败：' + e.message;
+  }
 }
 
 function renderAiStatus() {
@@ -1485,21 +1604,30 @@ function renderAiStatus() {
   const box = $('#aiStatusBox');
   const pill = $('#aiStatusPill');
   if (!box) return;
-  if (ai.enabled) {
+  if (ai.local_available || ai.external_enabled) {
     box.className = 'status-box ok';
-    box.innerHTML = `<b>已配置 AI 端点</b><br>${esc(ai.base_url || '')}${ai.model ? ` · 模型 ${esc(ai.model)}` : ''}<br>补全结果会保存为 <span class="src ai">AI</span> 字形变体。`;
-    pill.textContent = '已配置';
+    const ext = ai.external_enabled ? `<br>外部模型端点：${esc(ai.base_url || '')}${ai.model ? ` · ${esc(ai.model)}` : ''}` : '';
+    box.innerHTML = `<b>本地 AI 风格引擎已就绪（离线、无需密钥）</b>${ext}<br>补全结果保存为 <span class="src style">本地 AI</span> 自动字形，不会覆盖手写字形。`;
+    pill.textContent = ai.external_enabled ? '本地+外部' : '本地就绪';
   } else {
     box.className = 'status-box warn';
-    box.innerHTML = `<b>尚未配置 AI 端点</b><br>${esc(ai.hint || '设置 INKFONT_AI_BASE_URL 后重启服务即可启用。')}`;
-    pill.textContent = '未配置';
+    box.innerHTML = `<b>AI 引擎不可用</b><br>${esc(ai.hint || '未找到可用的系统基础字体；请设置 INKFONT_FALLBACK_FONT。')}`;
+    pill.textContent = '不可用';
   }
+  loadStyleAnalysis();
 }
 
 async function runAiCompletion() {
-  const chars = Array.from(new Set(Array.from($('#aiChars').value).filter((c) => !/\s/.test(c))));
-  if (!chars.length) { toast('请输入要补全的字符', 'error'); return; }
-  if (chars.length > 200) { toast('一次最多补全 200 个字符', 'error'); return; }
+  const scope = $('#aiScope').value;
+  const body = { use_ids: $('#aiUseIds').checked };
+  if (scope === 'charset') {
+    body.charset = $('#aiCharset').value || 'gb2312';
+    body.skip_existing = true;
+  } else {
+    const chars = Array.from(new Set(Array.from($('#aiChars').value).filter((c) => !/\s/.test(c))));
+    if (!chars.length) { toast('请输入要补全的字符', 'error'); return; }
+    body.chars = chars;
+  }
   const btn = $('#aiRunBtn');
   const out = $('#aiResult');
   out.className = 'result-line';
@@ -1507,7 +1635,7 @@ async function runAiCompletion() {
   await withBusy(btn, async () => {
     let res;
     try {
-      res = await api(`${procChar()}/ai/complete`, { method: 'POST', body: { chars } });
+      res = await api(`${procChar()}/ai/complete`, { method: 'POST', body });
     } catch (e) {
       out.className = 'result-line error'; out.textContent = '调用失败：' + e.message; return;
     }
@@ -1519,10 +1647,20 @@ async function runAiCompletion() {
     out.className = 'result-line ok';
     const okList = res.completed || [];
     const failList = res.failed || [];
-    out.textContent = `已补全 ${okList.length} 个字${okList.length ? '：' + okList.join(' ') : ''}${failList.length ? `；${failList.length} 个失败：${failList.map((f) => `${f.char}(${f.reason})`).join('、')}` : ''}`;
+    const preview = okList.length <= 40 ? okList.join(' ') : okList.slice(0, 40).join(' ') + ' …';
+    const parts = [];
+    parts.push(`已补全 ${okList.length} 个字${okList.length ? '：' + preview : ''}`);
+    parts.push(`部件合成 ${res.component_count || 0} · 本地风格 ${res.local_style_count || 0}`);
+    if (res.skipped_hand) parts.push(`跳过已手写 ${res.skipped_hand}`);
+    if (res.skipped_auto) parts.push(`跳过已有自动字形 ${res.skipped_auto}`);
+    if (res.truncated) parts.push(`还有 ${res.truncated} 个未处理，请再点一次继续`);
+    if (res.warning) parts.push(res.warning);
+    if (failList.length) parts.push(`${failList.length} 个失败：${failList.slice(0, 12).map((f) => `${f.char}(${f.reason})`).join('、')}${failList.length > 12 ? '…' : ''}`);
+    out.textContent = parts.join('；');
     if (okList.length) {
       toast(`AI 补全了 ${okList.length} 个字形`, 'success');
       await refreshProject({ tune: false });
+      await loadStyleAnalysis();
     }
   }, 'AI 补全中…');
 }
@@ -1562,6 +1700,16 @@ function bindTuneEvents() {
   });
   $('#tuneSaveBtn').addEventListener('click', saveTune);
   $('#tuneDeleteBtn').addEventListener('click', deleteTuneVariant);
+  $('#tuneStrokesPanel').addEventListener('change', async (e) => {
+    const sel = e.target.closest('#tuneBrush'); if (!sel) return;
+    const ch = state.tune.char, vid = state.tune.vid;
+    if (!ch || !vid) return;
+    try {
+      await api(`${procChar()}/glyphs/${encodeURIComponent(ch)}/variants/${vid}`, { method: 'PUT', body: { brush: sel.value } });
+      await refreshProject();
+      toast('已更新笔锋类型并重新生成轮廓', 'success', 1800);
+    } catch (err) { toast('切换笔锋失败：' + err.message, 'error'); }
+  });
   $('#tuneStrokesPanel').addEventListener('click', async (e) => {
     const btn = e.target.closest('button[data-reverse]'); if (!btn) return;
     const ch = state.tune.char, vid = state.tune.vid;
@@ -1708,8 +1856,17 @@ function renderStrokePanel(v) {
     panel.innerHTML = `<h4>笔画方向</h4><p class="hint" style="margin:0">此字形来自轮廓描摹（照片 / AI / 部件合成），没有笔画序列。若想保留落笔方向与笔顺，请在「手写」页重新书写。</p>`;
     return;
   }
+  const brush = v.brush || 'pen';
   panel.innerHTML = `<h4>笔画方向（按落笔顺序，共 ${v.strokes.length} 笔）</h4>
-    <p class="hint" style="margin:0">箭头表示每一笔的起笔 → 收笔方向；反向后会改变该笔的采样顺序并重新生成轮廓。</p>
+    <div class="add-row" style="margin-bottom:8px">
+      <label for="tuneBrush" class="hint" style="margin:0;white-space:nowrap">笔锋类型</label>
+      <select id="tuneBrush">
+        <option value="pen"${brush === 'pen' ? ' selected' : ''}>硬笔（起笔顿 · 收笔收）</option>
+        <option value="brush"${brush === 'brush' ? ' selected' : ''}>毛笔（起笔重 · 收笔出锋）</option>
+        <option value="marker"${brush === 'marker' ? ' selected' : ''}>马克笔（等宽）</option>
+      </select>
+    </div>
+    <p class="hint" style="margin:0">箭头表示每一笔的起笔 → 收笔方向；反向后会改变该笔的采样顺序与起收笔形态，重新生成轮廓。</p>
     <div class="stroke-list">${v.strokes.map((s, i) => `
       <span class="stroke-pill">第${i + 1}笔 <span class="sd">${strokeArrow(s)}</span><button data-reverse="${i}" title="反转这一笔的方向">反向</button></span>`).join('')}
     </div>`;
@@ -1806,6 +1963,7 @@ function bindExportEvents() {
   $('#exportCharset').addEventListener('change', () => {
     if ($('#exportCharset').value === 'custom') $('#exportCustom').focus();
   });
+  $('#exportFallback').addEventListener('change', updateExportCharsetUI);
 }
 
 function initExportForm() {
@@ -1816,6 +1974,7 @@ function initExportForm() {
   $('#exportVariants').value = vmax;
   $('#exportVariantsVal').textContent = vmax;
   $('#exportFallback').checked = s.fallback_enabled !== false;
+  $('#exportStyleFill').checked = s.style_fill_enabled !== false;
   const sel = $('#exportCharset');
   if (sel && sel.options.length) sel.value = 'gb2312';
   $('#exportCustom').value = '';
@@ -1842,13 +2001,14 @@ async function buildFont() {
     toast('自定义字符集不能为空', 'error'); return;
   }
   const includeFallback = $('#exportFallback').checked;
+  const includeStyleFill = $('#exportStyleFill').checked;
   const variantsMax = Number($('#exportVariants').value) || 3;
   const btn = $('#buildBtn');
   await withBusy(btn, async () => {
     try {
       await api(procChar(), {
         method: 'PATCH',
-        body: { settings: { family, style, fallback_enabled: includeFallback, variants_per_char: variantsMax } },
+        body: { settings: { family, style, fallback_enabled: includeFallback, style_fill_enabled: includeStyleFill, variants_per_char: variantsMax } },
       });
     } catch (e) { /* settings persistence is best-effort */ }
     const body = {
@@ -1857,6 +2017,7 @@ async function buildFont() {
       family, style,
       include_fallback: includeFallback,
       allow_hybrid: includeFallback,
+      style_fill: includeFallback && includeStyleFill,
       variants_max: variantsMax,
     };
     let res;
@@ -1883,7 +2044,7 @@ function renderExportResult(res) {
   const reasons = res.missing_reasons || {};
   const reasonText = Object.entries(reasons).map(([k, v]) => `${esc(k)} ×${v}`).join('；');
   const missingPreview = (res.missing_preview || []).map((c) => esc(displayChar(c))).join(' ');
-  const srcText = `手写 ${src.hand || 0} · 照片 ${src.photo || 0} · AI ${src.ai || 0} · 部件合成 ${src.component || 0} · 混合 ${src.hybrid || 0} · 系统回退 ${src.fallback || 0}`;
+  const srcText = `手写 ${src.hand || 0} · 照片 ${src.photo || 0} · 外部 AI ${src.ai || 0} · 部件合成 ${src.component || 0} · 混合 ${src.hybrid || 0} · 本地 AI 风格 ${src.style || 0} · 系统回退 ${src.fallback || 0}`;
   el.innerHTML = `
     <div class="stat-grid four">
       <div class="stat accent"><b>${res.total}</b><span>打包字数</span></div>
@@ -1898,8 +2059,8 @@ function renderExportResult(res) {
     <p class="hint" style="margin:0 0 11px">${srcText}</p>
     ${res.missing_count ? `<p class="missing-preview"><b>缺少 ${res.missing_count} 个字形</b>：${missingPreview}${res.missing_count > (res.missing_preview || []).length ? ' …' : ''}${reasonText ? `<br>原因：${reasonText}` : ''}</p>` : '<p class="hint" style="margin:0 0 10px">字表里的每个字都已成功打包。</p>'}
     <div class="download-row" style="margin-top:12px">
-      <a class="btn primary" href="${esc(res.url)}?t=${Date.now()}" download="${esc(res.file)}">↓ 下载 TTF（${(res.size / 1024).toFixed(1)} KB）</a>
-      ${res.woff_url ? `<a class="btn ghost" href="${esc(res.woff_url)}?t=${Date.now()}" download="${esc(res.woff)}">↓ 下载 WOFF</a>` : ''}
+      <a class="btn primary" href="${esc(apiUrl(res.url))}?t=${Date.now()}" download="${esc(res.file)}">↓ 下载 TTF（${(res.size / 1024).toFixed(1)} KB）</a>
+      ${res.woff_url ? `<a class="btn ghost" href="${esc(apiUrl(res.woff_url))}?t=${Date.now()}" download="${esc(res.woff)}">↓ 下载 WOFF</a>` : ''}
     </div>`;
   $('#fontMetaPill').textContent = `${res.total} 字 · ${(res.size / 1024).toFixed(1)} KB`;
   $('#exportPreviewWrap').classList.remove('hidden');
@@ -1914,8 +2075,8 @@ async function applyFontPreview(res) {
   const fam = 'InkFontPreview_' + Math.random().toString(36).slice(2, 8);
   const t = Date.now();
   const urls = [];
-  if (res.woff_url) urls.push(new URL(`${res.woff_url}?t=${t}`, location.href).href);
-  urls.push(new URL(`${res.url}?t=${t}`, location.href).href);
+  if (res.woff_url) urls.push(new URL(`${apiUrl(res.woff_url)}?t=${t}`, location.href).href);
+  urls.push(new URL(`${apiUrl(res.url)}?t=${t}`, location.href).href);
   for (const src of urls) {
     try {
       const ff = new FontFace(fam, `url("${src}")`);
@@ -1944,6 +2105,8 @@ function setTab(tab, silent = false) {
     requestAnimationFrame(() => { renderTune(); drawTuneCanvas(); });
   } else if (tab === 'radical') {
     renderComponentLib();
+  } else if (tab === 'ai') {
+    renderAiStatus();
   }
 }
 

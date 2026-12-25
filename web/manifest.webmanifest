@@ -1,7 +1,7 @@
 {
   "name": "InkFont Studio · 手写字体工坊",
   "short_name": "InkFont",
-  "description": "把亲手写的字变成电脑字体：压感手写、照片识别、部首推广、多字形变体、AI 补全接口。",
+  "description": "把亲手写的字变成电脑字体：压感手写、RapidOCR 照片识别、IDS 部首位置推广、内置本地 AI 风格补全与多字形随机变体。",
   "id": "./",
   "start_url": "./",
   "scope": "./",

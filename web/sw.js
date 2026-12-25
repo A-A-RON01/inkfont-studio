@@ -1,5 +1,5 @@
 /* InkFont Studio service worker: app-shell cache, API always network. */
-const CACHE = 'inkfont-shell-v1';
+const CACHE = 'inkfont-shell-v2';
 const ASSETS = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icons/favicon.png', './icons/icon-192.png', './icons/icon-512.png',

@@ -88,6 +88,13 @@ def test_system_fallback_build_includes_missing_latin():
         pytest.skip("no fallback font")
     p = storage.create_project("t-fallback")
     res = build_font(p, charset="custom", custom_chars="A永", family="FB Ink", style="Regular",
-                     include_fallback=True, allow_hybrid=True)
+                     include_fallback=True, allow_hybrid=True, style_fill=False)
     assert res["total"] == 2
     assert res["by_source"]["fallback"] == 2
+    # Built-in local AI style fill replaces raw fallback when enabled (the default).
+    res2 = build_font(p, charset="custom", custom_chars="A永", family="Style Ink", style="Regular",
+                      include_fallback=True, allow_hybrid=True, style_fill=True)
+    assert res2["total"] == 2
+    assert res2["style_fill"] is True
+    assert res2["by_source"]["style"] == 2
+    assert res2["by_source"]["fallback"] == 0

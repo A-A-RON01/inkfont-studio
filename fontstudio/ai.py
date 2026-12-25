@@ -1,8 +1,8 @@
-"""Optional AI completion adapter (few-shot glyph style transfer).
+"""AI completion adapter: built-in local style engine + optional external model.
 
-InkFont Studio does NOT ship a large generative model.  Instead it defines a
-small HTTP contract so you can plug in a local or remote glyph-generation
-model.  Configure via env vars:
+By default completion runs fully offline through ``stylefill.py`` (learns a
+style profile from your own handwriting and transfers it to arbitrary glyphs).
+If you configure an external glyph-generation endpoint it is used instead:
 
     INKFONT_AI_BASE_URL=http://127.0.0.1:8188
     INKFONT_AI_API_KEY=...        (optional, sent as Bearer token)
@@ -23,13 +23,12 @@ or
     {"images": [{"char": "好", "image_base64": "..."}]}
 
 Every returned PNG is thresholded/traced into vector contours and stored as a
-variant with source="ai".  Without a configured endpoint the API returns a
-clear error instead of pretending to be an AI.
+variant with source="ai".  Without a configured endpoint the built-in local
+style engine is used, so AI completion works out of the box offline.
 """
 from __future__ import annotations
 
 import base64
-import io
 
 import cv2
 import numpy as np
@@ -62,13 +61,37 @@ def _style_refs(project: dict, limit: int = 8) -> list[dict]:
 
 def status() -> dict:
     cfg = ai_config()
+    ext = ai_enabled()
+    try:
+        from .config import find_fallback_font
+        from .fallback import get_fallback
+        local_ok = bool(get_fallback(find_fallback_font()).available)
+    except Exception:
+        local_ok = False
+    if ext:
+        hint = "外部模型端点已配置：" + cfg["base_url"] + "；本地风格引擎也可离线使用。"
+    elif local_ok:
+        hint = "本地 AI 风格引擎已就绪（无需密钥/联网）；配置 INKFONT_AI_BASE_URL 后可切换外部模型端点。"
+    else:
+        hint = "未找到可用的基础字体，本地风格引擎不可用；请设置 INKFONT_FALLBACK_FONT。"
     return {
-        "enabled": ai_enabled(),
+        "enabled": bool(ext or local_ok),
+        "external_enabled": ext,
+        "local_available": local_ok,
+        "local": {
+            "available": local_ok,
+            "name": "本地 AI 风格引擎（风格迁移）",
+            "hint": "内置离线引擎：从你的手写字学习倾斜、笔宽、宽高比与手写质感，再迁移到任意字符；"
+                    "手写/部件合成的字优先，不会覆盖手写字形。",
+        },
+        "external": {
+            "enabled": ext,
+            "base_url": cfg["base_url"] or None,
+            "model": cfg["model"] or None,
+        },
         "base_url": cfg["base_url"] or None,
         "model": cfg["model"] or None,
-        "hint": ("已配置 AI 端点 " + cfg["base_url"]) if ai_enabled() else
-                "未配置 AI 补全端点。可在环境变量设置 INKFONT_AI_BASE_URL / INKFONT_AI_API_KEY / INKFONT_AI_MODEL；"
-                "未配置时请使用「部首/结构补全」。",
+        "hint": hint,
     }
 
 
@@ -103,13 +126,44 @@ def _collect_glyphs(payload: dict) -> dict[str, str]:
     return out
 
 
-def complete_with_ai(project: dict, chars: list[str]) -> dict:
-    if not ai_enabled():
-        return {"ok": False, "error": status()["hint"]}
-    cfg = ai_config()
-    chars = [c for c in dict.fromkeys(chars) if c and len(c) == 1]
+def _complete_local(project: dict, chars: list[str], overrides: dict | None = None,
+                    use_ids: bool = True, limit: int = 3000, skip_existing: bool = False) -> dict:
+    from .stylefill import style_complete
+    stats = style_complete(project, chars, use_ids=use_ids, limit=limit, overrides=overrides,
+                           skip_existing=skip_existing)
+    ok_chars = stats.pop("completed_chars", [])
+    failed = stats.get("failed", [])
+    return {
+        "ok": True,
+        "engine": "local_style",
+        "completed": ok_chars,
+        "count": len(ok_chars),
+        "failed": failed,
+        "failed_count": len(failed),
+        "skipped_hand": stats.get("skipped_hand", 0),
+        "component_count": stats.get("component", 0),
+        "local_style_count": stats.get("local_style", 0),
+        "skipped_auto": stats.get("skipped_auto", 0),
+        "truncated": stats.get("truncated", 0),
+        "style": stats.get("style"),
+        "style_ready": stats.get("style_ready"),
+    }
+
+
+def complete_with_ai(project: dict, chars: list[str], overrides: dict | None = None,
+                     use_ids: bool = True, force_local: bool = False,
+                     skip_existing: bool = False) -> dict:
+    """Complete glyphs: external HTTP model when configured, else built-in local engine."""
+    chars = [c for c in dict.fromkeys(chars) if isinstance(c, str) and len(c) == 1]
     if not chars:
         return {"ok": False, "error": "没有指定要补全的字符"}
+    if force_local or not ai_enabled():
+        return _complete_local(project, chars, overrides=overrides, use_ids=use_ids,
+                               skip_existing=skip_existing)
+
+    cfg = ai_config()
+    if len(chars) > 200:
+        chars = chars[:200]
     body = {
         "task": "glyph_style_transfer",
         "chars": chars,
@@ -128,6 +182,14 @@ def complete_with_ai(project: dict, chars: list[str]) -> dict:
         r.raise_for_status()
         payload = r.json()
     except Exception as e:
+        # External endpoint unreachable: fall back to the built-in local engine.
+        st = status()
+        if st.get("local_available"):
+            res = _complete_local(project, chars, overrides=overrides, use_ids=use_ids,
+                                  skip_existing=skip_existing)
+            if res.get("ok"):
+                res["warning"] = f"外部端点调用失败，已改用本地风格引擎：{e}"
+                return res
         return {"ok": False, "error": f"调用 AI 端点失败: {e}"}
 
     glyphs = _collect_glyphs(payload)
@@ -153,6 +215,6 @@ def complete_with_ai(project: dict, chars: list[str]) -> dict:
         if not contours:
             failed.append({"char": ch, "reason": "描摹结果为空"})
             continue
-        storage.add_variant(project, ch, {"source": "ai", "contours": contours, "note": "AI completion"})
+        storage.add_variant(project, ch, {"source": "ai", "contours": contours, "note": "AI completion", "engine": "external"})
         ok.append(ch)
-    return {"ok": True, "completed": ok, "failed": failed, "count": len(ok)}
+    return {"ok": True, "engine": "external", "completed": ok, "failed": failed, "count": len(ok)}
