@@ -7,6 +7,7 @@
 - 版本：`0.5.0`（versionCode 5）
 - 主程序许可：**MITNC-1.1**（MIT + No Capture，详见 `LICENSE`；**不是**禁止商用的 NC 条款）
 - 仓库地址：<https://github.com/A-A-RON01/inkfont-studio>（公开仓库；**MITNC-1.1**；0.5.0 已推送）
+- CI 说明：`.github/workflows/` 下 Android/Desktop/iOS 三个工作流因当前 GitHub OAuth 授权缺少 `workflow` scope 未推送到远端，文件完整保留在源码包与本地备份分支 `backup/pre-workflow-removal`。
 
 ## 一、0.5.0 改了什么（针对“神经网络太差了：找开源或重新训练，多找手写字体”）
 
