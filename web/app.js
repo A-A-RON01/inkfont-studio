@@ -63,9 +63,36 @@ function apiUrl(path) {
   if (!path) return '';
   return /^(https?:|blob:|data:)/.test(path) ? path : state.apiBase + path;
 }
+function detectLocalMode() {
+  try {
+    const q = new URLSearchParams(location.search);
+    if (q.get('offline') === '1') return true;
+    if (q.get('offline') === '0') return false;
+    const saved = localStorage.getItem('inkfont.mode');
+    if (saved === 'local') return true;
+    if (saved === 'server') return false;
+    const cap = window.Capacitor;
+    if (cap && ((typeof cap.isNativePlatform === 'function' && cap.isNativePlatform()) || (cap.isNative === true))) return true;
+    // Installed PWA (standalone window) always runs fully offline.
+    try {
+      if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true;
+      if (navigator.standalone === true) return true;
+    } catch (e) {}
+    // Offline-first default: the bundled engine runs on-device. The optional
+    // Python backend is opt-in via ?offline=0, the mode button, or saved mode.
+    return true;
+  } catch (e) { return true; }
+}
+// In offline mode (mobile apps / ?offline=1) fonts are already blob: URLs;
+// appending a cache-busting query to blob URLs can break WebView fetch.
+function cacheBustUrl(u) {
+  if (state.localMode) return u;
+  return u + (u.includes('?') ? '&' : '?') + 't=' + Date.now();
+}
 
 const state = {
   apiBase: getApiBase(),
+  localMode: detectLocalMode(),
   info: null,
   projects: [],
   project: null,
@@ -122,6 +149,13 @@ async function api(path, opts = {}) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(opts.body);
   }
+  if (state.localMode && window.InkOffline) {
+    try {
+      return await window.InkOffline.request(path, init);
+    } catch (e) {
+      throw new Error(e && e.detail ? e.detail : (e && e.message ? e.message : String(e)));
+    }
+  }
   const res = await fetch(apiUrl(path), init);
   let data = null;
   try { data = await res.json(); } catch (e) { /* non-json */ }
@@ -157,11 +191,22 @@ function bindStaticEvents() {
   const serverBtn = $('#serverSettingBtn');
   if (serverBtn) {
     serverBtn.addEventListener('click', () => {
+      if (state.localMode) {
+        const val = window.prompt('当前为完全离线本地模式：所有功能在内置引擎中运行，不连接任何网络。\n如需改用 Python 后端服务，请输入地址（如 http://127.0.0.1:8000）；留空或取消保持离线。', '');
+        if (val === null || !val.trim()) return;
+        const clean = val.trim().replace(/\/+$/, '');
+        try { localStorage.setItem('inkfont.mode', 'server'); localStorage.setItem('inkfont.apiBase', clean); } catch (e) {}
+        location.reload();
+        return;
+      }
       const cur = state.apiBase || '';
-      const val = window.prompt('后端服务地址（例如 http://192.168.1.20:8000；留空表示同源 / 本机）', cur);
+      const val = window.prompt('后端服务地址（例如 http://192.168.1.20:8000；留空表示同源 / 本机；输入 local 切换到完全离线本地模式）', cur);
       if (val === null) return;
       const clean = val.trim().replace(/\/+$/, '');
-      try { if (clean) localStorage.setItem('inkfont.apiBase', clean); else localStorage.removeItem('inkfont.apiBase'); } catch (e) {}
+      try {
+        if (clean.toLowerCase() === 'local') { localStorage.setItem('inkfont.mode', 'local'); localStorage.removeItem('inkfont.apiBase'); }
+        else { localStorage.setItem('inkfont.mode', 'server'); if (clean) localStorage.setItem('inkfont.apiBase', clean); else localStorage.removeItem('inkfont.apiBase'); }
+      } catch (e) {}
       location.reload();
     });
   }
@@ -207,10 +252,19 @@ function bindStaticEvents() {
 async function init() {
   bindStaticEvents();
   fillPositionControls();
+  if (state.localMode) {
+    state.apiBase = '';
+    try {
+      if (!window.InkOffline) throw new Error('离线引擎脚本未加载');
+      await window.InkOffline.init();
+    } catch (e) {
+      toast('离线引擎初始化失败：' + e.message, 'error', 8000);
+    }
+  }
   try {
     state.info = await api('/api/info');
   } catch (e) {
-    toast('无法连接后端服务：' + e.message, 'error', 6000);
+    toast(state.localMode ? '离线引擎不可用：' + e.message : '无法连接后端服务：' + e.message, 'error', 6000);
   }
   renderInfoBits();
   try {
@@ -223,6 +277,7 @@ async function init() {
 
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
+  if (state.localMode && window.Capacitor) return; // native apps already bundle assets locally
   const reg = () => navigator.serviceWorker.register('sw.js').catch(() => { /* PWA optional */ });
   if (document.readyState === 'complete') reg();
   else window.addEventListener('load', reg, { once: true });
@@ -239,7 +294,12 @@ function renderInfoBits() {
   const info = state.info;
   if (!info) return;
   const serverBtn = $('#serverSettingBtn');
-  if (serverBtn) serverBtn.textContent = state.apiBase || '本机';
+  if (serverBtn) {
+    serverBtn.textContent = state.localMode ? '离线本地' : (state.apiBase || '本机');
+    serverBtn.title = state.localMode ? '完全离线：内置引擎运行在本机，数据保存在本设备' : '后端服务设置（可输入 local 切换完全离线模式）';
+  }
+  const metaOcrWrap = $('#metaFallback');
+  if (metaOcrWrap && state.localMode) metaOcrWrap.textContent = '系统字体（离线）';
   const ids = info.ids || {};
   const idsText = ids.is_full ? `${ids.entries} 条 · 完整` : `${ids.entries} 条 · 样例`;
   const idsEl = $('#metaIds'); idsEl.textContent = idsText; idsEl.title = (ids.hint || '') + ' ' + (ids.source || '');
@@ -1006,7 +1066,7 @@ function variantContoursJS(v, trOverride) {
   if (!v) return [];
   let contours = null;
   if (Array.isArray(v.contours) && v.contours.length) contours = v.contours;
-  else if (Array.isArray(v.strokes) && v.strokes.length) contours = v.strokes.map(strokeToPolygon).filter(Boolean);
+  else if (Array.isArray(v.strokes) && v.strokes.length) contours = v.strokes.map((s) => strokeToPolygon(s && s.brush ? s : Object.assign({}, s, { brush: v.brush || 'pen' }))).filter(Boolean);
   if (!contours || !contours.length) return [];
   const tr = trOverride === undefined ? v.transform : trOverride;
   return applyTransformContours(contours, tr);
@@ -2059,8 +2119,8 @@ function renderExportResult(res) {
     <p class="hint" style="margin:0 0 11px">${srcText}</p>
     ${res.missing_count ? `<p class="missing-preview"><b>缺少 ${res.missing_count} 个字形</b>：${missingPreview}${res.missing_count > (res.missing_preview || []).length ? ' …' : ''}${reasonText ? `<br>原因：${reasonText}` : ''}</p>` : '<p class="hint" style="margin:0 0 10px">字表里的每个字都已成功打包。</p>'}
     <div class="download-row" style="margin-top:12px">
-      <a class="btn primary" href="${esc(apiUrl(res.url))}?t=${Date.now()}" download="${esc(res.file)}">↓ 下载 TTF（${(res.size / 1024).toFixed(1)} KB）</a>
-      ${res.woff_url ? `<a class="btn ghost" href="${esc(apiUrl(res.woff_url))}?t=${Date.now()}" download="${esc(res.woff)}">↓ 下载 WOFF</a>` : ''}
+      <a class="btn primary" href="${esc(cacheBustUrl(apiUrl(res.url)))}" download="${esc(res.file)}">↓ 下载 TTF（${(res.size / 1024).toFixed(1)} KB）</a>
+      ${res.woff_url ? `<a class="btn ghost" href="${esc(cacheBustUrl(apiUrl(res.woff_url)))}" download="${esc(res.woff)}">↓ 下载 WOFF</a>` : ''}
     </div>`;
   $('#fontMetaPill').textContent = `${res.total} 字 · ${(res.size / 1024).toFixed(1)} KB`;
   $('#exportPreviewWrap').classList.remove('hidden');
@@ -2073,10 +2133,9 @@ async function applyFontPreview(res) {
   const el = $('#exportPreview');
   if (state.export.font) { try { document.fonts.delete(state.export.font); } catch (e) {} state.export.font = null; }
   const fam = 'InkFontPreview_' + Math.random().toString(36).slice(2, 8);
-  const t = Date.now();
   const urls = [];
-  if (res.woff_url) urls.push(new URL(`${apiUrl(res.woff_url)}?t=${t}`, location.href).href);
-  urls.push(new URL(`${apiUrl(res.url)}?t=${t}`, location.href).href);
+  if (res.woff_url) urls.push(new URL(cacheBustUrl(apiUrl(res.woff_url)), location.href).href);
+  urls.push(new URL(cacheBustUrl(apiUrl(res.url)), location.href).href);
   for (const src of urls) {
     try {
       const ff = new FontFace(fam, `url("${src}")`);

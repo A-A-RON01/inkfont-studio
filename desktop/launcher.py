@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """InkFont Studio desktop launcher (Windows / macOS / Linux).
 
-Starts the bundled FastAPI backend on a free localhost port and opens a native
-desktop window via PyWebView (falls back to the default browser).  User data
-(projects and generated fonts) is stored under the OS user-data directory.
+Serves the bundled UI on a free localhost port and opens a native desktop
+window via PyWebView (falling back to the default browser).  By default the
+window runs in fully offline mode (?offline=1): OCR, IDS composition, local
+style completion and TTF/WOFF export all execute inside the UI, so no network
+and no Python backend API calls are needed.  Pass --server-mode to use the
+optional Python backend API instead.  Offline project data lives in the
+WebView/browser IndexedDB on the local device.
 """
 from __future__ import annotations
 
@@ -92,7 +96,8 @@ def main() -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=0, help="0 = pick a free port automatically")
     parser.add_argument("--no-window", action="store_true", help="serve only (for servers / smoke tests)")
-    parser.add_argument("--no-ids-download", action="store_true", help="do not try to fetch full IDS table on first run")
+    parser.add_argument("--server-mode", action="store_true", help="use the optional Python backend API instead of the built-in offline engine")
+    parser.add_argument("--no-ids-download", action="store_true", help="do not try to fetch full IDS table on first run (server mode only)")
     args = parser.parse_args()
 
     root = resource_root()
@@ -101,14 +106,15 @@ def main() -> int:
     os.environ.setdefault("INKFONT_RUNTIME", str(data_dir / "runtime"))
 
     ids_path = data_dir / "ids.tsv"
-    bundled_ids = root / "data" / "ids.tsv"
-    if not ids_path.exists() and bundled_ids.exists():
-        try:
-            ids_path.write_bytes(bundled_ids.read_bytes())
-        except Exception:
-            pass
-    if not args.no_ids_download and not ids_path.exists():
-        # Best-effort first-run download; the app still works with the bundled sample table offline.
+    # Prefer the full IDS table bundled with the offline web engine; fall back to data/ids.tsv.
+    for cand in (root / "data" / "ids.tsv", root / "web" / "offline" / "ids.tsv"):
+        if not ids_path.exists() and cand.exists():
+            try:
+                ids_path.write_bytes(cand.read_bytes())
+            except Exception:
+                pass
+    if args.server_mode and not args.no_ids_download and not ids_path.exists():
+        # Optional server mode only: best-effort first-run download.  Offline mode ships the full IDS table in web/offline/ids.tsv.
         download_ids(ids_path)
     os.environ.setdefault("INKFONT_IDS_FILE", str(ids_path))
 
@@ -125,7 +131,7 @@ def main() -> int:
     if not wait_health(args.host, port):
         print("InkFont Studio backend failed to start", file=sys.stderr)
         return 1
-    url = f"http://{args.host}:{port}/"
+    url = f"http://{args.host}:{port}/" if args.server_mode else f"http://{args.host}:{port}/?offline=1"
     print(f"InkFont Studio: {url}", flush=True)
     if args.no_window:
         try:

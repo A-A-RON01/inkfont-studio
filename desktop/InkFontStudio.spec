@@ -9,6 +9,7 @@ ROOT = Path(SPECPATH).resolve().parent
 datas = [
     (str(ROOT / "web"), "web"),
     (str(ROOT / "data" / "ids_sample.tsv"), "data"),
+    (str(ROOT / "data" / "IDS_NOTICE.md"), "data"),
     (str(ROOT / "examples" / "demo_strokes.json"), "examples"),
     (str(ROOT / "README.md"), "."),
     (str(ROOT / "LICENSE"), "."),
