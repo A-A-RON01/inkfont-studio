@@ -89,3 +89,20 @@ def test_style_complete_batches_progress_with_skip_existing():
     # without skip_existing existing auto glyphs are refreshed instead
     r3 = stylefill.style_complete(p, chars[:4], use_ids=False, limit=10, skip_existing=False)
     assert r3["completed"] == 4
+
+
+def test_style_threshold_persists_and_clamps():
+    from fastapi.testclient import TestClient
+    from fontstudio.app import app
+    from fontstudio import stylefill
+    client = TestClient(app)
+    pid = client.post("/api/projects", json={"name": "t-threshold"}).json()["id"]
+    r = client.patch(f"/api/projects/{pid}", json={"settings": {"style_threshold": 0.44}})
+    assert abs(r.json()["settings"]["style_threshold"] - 0.44) < 1e-6
+    assert abs(stylefill._neural_threshold(r.json()) - 0.44) < 1e-6
+    r = client.patch(f"/api/projects/{pid}", json={"settings": {"style_threshold": 9}})
+    assert r.json()["settings"]["style_threshold"] == 0.65
+    r = client.patch(f"/api/projects/{pid}", json={"settings": {"style_threshold": -1}})
+    assert r.json()["settings"]["style_threshold"] == 0.35
+    r = client.patch(f"/api/projects/{pid}", json={"settings": {"style_threshold": "oops"}})
+    assert r.json()["settings"]["style_threshold"] == 0.35

@@ -1,10 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
 # PyInstaller spec for InkFont Studio desktop app (Windows / macOS / Linux).
 # Build from repo root:  pyinstaller desktop/InkFontStudio.spec --noconfirm
+import sys
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 datas = [
     (str(ROOT / "web"), "web"),

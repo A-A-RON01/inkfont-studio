@@ -47,6 +47,7 @@ def create_project(name: str = "My Handwriting") -> dict:
             "style_fill_enabled": True,
             "fallback_font": None,
             "variants_per_char": 3,
+            "style_threshold": 0.5,
         },
         "glyphs": {},   # char -> {"variants": [...]}
         "meta": {"schema": 1},

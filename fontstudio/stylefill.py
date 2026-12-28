@@ -407,8 +407,17 @@ def _content_mask96(fb, ch: str) -> np.ndarray | None:
         return None
 
 
+def _neural_threshold(project: dict) -> float:
+    try:
+        v = float(((project or {}).get("settings") or {}).get("style_threshold", _NEURAL_THRESHOLD))
+    except Exception:
+        v = _NEURAL_THRESHOLD
+    return max(0.35, min(0.65, v))
+
+
 def neural_style_glyph(project: dict, ch: str, fallback=None, refs: list[np.ndarray] | None = None):
     """Run the neural style-transfer U-Net and trace its output into contours."""
+    threshold = _neural_threshold(project)
     if not ch:
         return None
     sess = _neural_model()
@@ -431,13 +440,13 @@ def neural_style_glyph(project: dict, ch: str, fallback=None, refs: list[np.ndar
         with _NEURAL_LOCK:
             pred = sess.run(None, {_NEURAL_STATE["name"]: x})[0][0, 0]
         pred = np.clip(pred.astype(np.float32), 0.0, 1.0)
-        frac = float((pred >= _NEURAL_THRESHOLD).mean())
+        frac = float((pred >= threshold).mean())
         if frac < 0.012 or frac > 0.62:
             return None
         T = 256
         up = cv2.resize(pred, (T, T), interpolation=cv2.INTER_LINEAR)
         up = cv2.GaussianBlur(up, (0, 0), 0.85)
-        mask = ((up >= _NEURAL_THRESHOLD).astype(np.uint8)) * 255
+        mask = ((up >= threshold).astype(np.uint8)) * 255
         frac2 = float((mask > 0).mean())
         if frac2 < 0.012 or frac2 > 0.62:
             return None

@@ -448,8 +448,10 @@
   }
 
   /* Async neural style transfer: returns vector contours, or null to fall back. */
-  async function neuralStyleTransferGlyph(ch, refs, size) {
+  async function neuralStyleTransferGlyph(ch, refs, size, threshold) {
     if (!ch || typeof document === 'undefined') return null;
+    let th = Number(threshold);
+    th = isFinite(th) ? Math.max(0.35, Math.min(0.65, th)) : NTHRESH;
     let models = (refs || []).map((r) => (r && r.mask ? r.mask : r)).filter((m) => m && m.length === NSIZE * NSIZE);
     if (!models.length) return null;
     const names = await ensureModel();
@@ -473,7 +475,7 @@
     for (let i = 0; i < C; i++) {
       const v = out.data[i];
       probs[i] = v < 0 ? 0 : (v > 1 ? 1 : v);
-      if (probs[i] >= NTHRESH) inkProb++;
+      if (probs[i] >= th) inkProb++;
     }
     const frac = inkProb / C;
     if (frac < 0.012 || frac > 0.62) return null; // reject collapsed predictions
@@ -484,7 +486,7 @@
     const gray = new Float32Array(T * T);
     let ink = 0;
     for (let i = 0; i < gray.length; i++) {
-      if (up[i] >= NTHRESH) { gray[i] = 0; ink++; } else gray[i] = 255;
+      if (up[i] >= th) { gray[i] = 0; ink++; } else gray[i] = 255;
     }
     if (ink / (T * T) < 0.012 || ink / (T * T) > 0.62) return null;
     let contours = [];

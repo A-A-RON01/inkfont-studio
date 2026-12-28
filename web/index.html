@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
   <title>InkFont Studio · 手写字体工坊</title>
-  <meta name="version" content="0.5.0">
+  <meta name="version" content="0.6.0">
 </head>
 <body>
 <div class="app" id="app">
@@ -36,27 +36,27 @@
     </div>
 
     <nav class="nav" id="nav" aria-label="工作流程">
-      <button class="nav-item active" data-tab="write">
+      <button class="nav-item active" data-tab="write"><span class="step-no">01</span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-1 10-10-3-3L5 16z"/><path d="M14 6l3 3"/></svg>
         <span class="nav-label">手写</span><small>压感书写</small>
       </button>
-      <button class="nav-item" data-tab="photo">
+      <button class="nav-item" data-tab="photo"><span class="step-no">02</span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg>
         <span class="nav-label">照片识别</span><small>纸稿扫描</small>
       </button>
-      <button class="nav-item" data-tab="radical">
+      <button class="nav-item" data-tab="radical"><span class="step-no">03</span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><path d="M17.5 14v7M14 17.5h7"/></svg>
         <span class="nav-label">部件推广</span><small>少量写→全字库</small>
       </button>
-      <button class="nav-item" data-tab="ai">
+      <button class="nav-item" data-tab="ai"><span class="step-no">04</span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/></svg>
         <span class="nav-label">AI 补全</span><small>神经网络风格迁移 · 离线</small>
       </button>
-      <button class="nav-item" data-tab="tune">
+      <button class="nav-item" data-tab="tune"><span class="step-no">05</span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M18.5 7H20M4 17h1.5M11 17h9"/><circle cx="15.5" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg>
         <span class="nav-label">微调管理</span><small>缩放 / 位置 / 变体</small>
       </button>
-      <button class="nav-item" data-tab="export">
+      <button class="nav-item" data-tab="export"><span class="step-no">06</span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
         <span class="nav-label">导出字体</span><small>TTF / WOFF</small>
       </button>
@@ -64,27 +64,55 @@
 
     <div class="side-meta">
       <div class="coverage">
-        <div class="coverage-head"><span>项目进度</span><b id="sideTotal">0 字</b></div>
-        <div class="bar"><i id="sideHandBar"></i></div>
-        <div class="legend"><span><i class="dot hand"></i>手写/照片/AI <b id="sideHand">0</b></span><span><i class="dot auto"></i>部件合成 <b id="sideAuto">0</b></span></div>
+        <div class="coverage-head"><span>字体覆盖进度</span><span class="coverage-charset" id="sideCharset">GB2312</span></div>
+        <div class="coverage-main">
+          <div class="coverage-ring" aria-hidden="true">
+            <svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="26" class="ring-bg"/><circle cx="32" cy="32" r="26" class="ring-fill" id="coverageRingFill"/></svg>
+            <b id="coveragePct">0%</b>
+          </div>
+          <div class="coverage-nums">
+            <div class="coverage-big"><b id="sideCovered">0</b><span> / <span id="sideTarget">0</span> 字</span></div>
+            <div class="coverage-sub" id="sideTotal">0 字已建档</div>
+            <div class="bar"><i id="sideHandBar"></i></div>
+          </div>
+        </div>
+        <div class="legend">
+          <span><i class="dot hand"></i>手写 <b id="sideHand">0</b></span>
+          <span><i class="dot auto"></i>部件 <b id="sideAuto">0</b></span>
+          <span><i class="dot style"></i>神经 <b id="sideStyle">0</b></span>
+          <span><i class="dot missing"></i>缺 <b id="sideMissing">0</b></span>
+        </div>
         <div class="coverage-foot">共 <b id="sideVariants">0</b> 个字形变体</div>
       </div>
       <div class="meta-lines">
         <div>IDS 库 <span id="metaIds">加载中…</span></div>
         <div>AI 引擎 <span id="metaAi">…</span></div>
-        <div>系统回退字体 <span id="metaFallback">…</span></div>
-        <div>后端服务 <button id="serverSettingBtn" class="link-btn" type="button">本机</button></div>
+        <div>离线引擎 <span id="metaFallback">…</span></div>
+        <div>数据位置 <button id="serverSettingBtn" class="link-btn" type="button">本机</button></div>
       </div>
     </div>
   </aside>
 
   <main class="content">
+    <header class="topbar">
+      <div class="topbar-title">
+        <span class="topbar-step" id="topbarStep">STEP 01 / 06</span>
+        <h2 id="topbarTitle">手写捕捉</h2>
+      </div>
+      <div class="topbar-actions">
+        <span class="status-chip"><i></i>完全离线</span>
+        <span class="topbar-progress" id="topbarProgress">GB2312 · 0 / 0</span>
+        <button id="topbarHelpBtn" class="btn ghost small" title="展开/收起当前页详细说明">使用说明</button>
+        <button id="quickExportBtn" class="btn primary small">导出字体 →</button>
+      </div>
+    </header>
     <!-- ============================== WRITE ============================== -->
     <section id="view-write" class="view active">
       <header class="view-head">
         <p class="eyebrow">STEP 01 · 手写捕捉</p>
         <h2>在米字格里写下你的字形</h2>
-        <p class="lead">支持鼠标、手指、Wacom 数位板、Apple Pencil 与安卓触控笔：压感逐点写进笔画粗细，笔顺与方向也会被记录；选择笔锋类型（硬笔 / 毛笔 / 马克笔）后，起笔顿挫与收笔出锋由笔画方向和压力共同决定，反转笔画会真正改变轮廓。</p>
+        <p class="lead">鼠标、手指、数位板与 Apple Pencil 都能写；压感、笔锋和笔顺方向会一起保存。</p>
+        <details class="view-guide"><summary>详细说明</summary><p>压感逐点写进笔画粗细，笔顺与方向也会被记录；选择笔锋类型（硬笔 / 毛笔 / 马克笔）后，起笔顿挫与收笔出锋由笔画方向和压力共同决定，反转笔画会真正改变轮廓。鼠标和手指可打开「防抖」让轨迹更平滑，触控笔始终保持原始精度。</p></details>
       </header>
 
       <div class="grid-2 write-grid">
@@ -96,6 +124,7 @@
             </div>
             <div class="write-meta">
               <span class="pill" id="writeQueuePos">第 1 / 1 字</span>
+              <span class="pill subtle" id="canvasStrokeCount">0 笔</span>
               <div class="pos-row">
                 <label for="writePosition">部件位置</label>
                 <select id="writePosition"></select>
@@ -126,19 +155,35 @@
                 <option value="marker">马克笔（等宽）</option>
               </select>
             </div>
-            <label class="switch" title="关闭后所有采样点按 0.5 压力计算">
-              <input id="pressureToggle" type="checkbox" checked>
-              <span class="slider"></span>
-              <span>压感</span>
-            </label>
-            <label class="check">
-              <input id="orderToggle" type="checkbox" checked>
-              <span>显示笔顺方向</span>
-            </label>
+            <div class="tool-group compact">
+              <label for="gridStyle">格线</label>
+              <select id="gridStyle" aria-label="书写格线">
+                <option value="mi">米字格</option>
+                <option value="tian">田字格</option>
+                <option value="blank">空白</option>
+              </select>
+            </div>
+            <div class="switch-row">
+              <label class="switch" title="关闭后所有采样点按 0.5 压力计算">
+                <input id="pressureToggle" type="checkbox" checked>
+                <span class="slider"></span>
+                <span>压感</span>
+              </label>
+              <label class="switch" title="鼠标/手指书写时平滑轨迹防抖；触控笔不受影响，保持原始精度">
+                <input id="stabilizeToggle" type="checkbox" checked>
+                <span class="slider"></span>
+                <span>防抖</span>
+              </label>
+              <label class="check">
+                <input id="orderToggle" type="checkbox" checked>
+                <span>笔顺方向</span>
+              </label>
+            </div>
           </div>
 
           <div class="canvas-actions">
             <button id="undoStrokeBtn" class="btn ghost" title="撤销最后一笔 (Ctrl+Z)">↶ 撤销</button>
+            <button id="redoStrokeBtn" class="btn ghost" title="重做 (Ctrl+Y)" disabled>↷ 重做</button>
             <button id="clearCanvasBtn" class="btn ghost">清空</button>
             <button id="saveGlyphBtn" class="btn primary">保存字形 <span class="kbd">Ctrl+↵</span></button>
           </div>
@@ -176,15 +221,15 @@
             </div>
           </div>
 
-          <div class="card tip-card">
-            <h3>小提示</h3>
+          <details class="card tip-card">
+            <summary>书写小提示</summary>
             <ul class="tips">
               <li>先写偏旁：<b>氵</b>（左部）、<b>艹</b>（上部）、<b>亻</b>（左部），再到「部件推广」一键合成几千字。</li>
               <li>同一个字可以用不同位置、不同形态写多遍，导出时就会成为多个字形变体，并随机/轮换出现。</li>
               <li>偏旁不必括号里的写法：写「水」会自动借为「氵」，写「心」会自动借为「忄/⺗」，写「手」会自动借为「扌」等，共 20+ 组常见对应。</li>
               <li>Apple Pencil / S Pen / 安卓笔 / Wacom 通过浏览器 Pointer Events 上报压力；手指和鼠标按 0.5 处理。</li>
             </ul>
-          </div>
+          </details>
         </div>
       </div>
     </section>
@@ -194,7 +239,8 @@
       <header class="view-head">
         <p class="eyebrow">STEP 02 · 照片识别</p>
         <h2>导入纸稿照片，自动切字并描摹成矢量</h2>
-        <p class="lead">把写好的一页字拍下来上传：网格或自动连通域切分，默认用内置 PP-OCRv6（手写增强识别模型，本地离线 WASM，无需安装 Tesseract）识别中英文与数字并自动矢量化描摹，逐格校对后导入。每个字格可标记部件位置。</p>
+        <p class="lead">上传纸稿照片，自动切字并本地 OCR 识别；低置信度字格会被标出，核对后一键导入。</p>
+        <details class="view-guide"><summary>详细说明</summary><p>支持网格或自动连通域切分，默认用内置 PP-OCRv6（手写增强识别模型，本地离线 WASM）识别中英文与数字并自动矢量化描摹，逐格校对后导入。每个字格可标记部件位置；也可以先填模板字符再切字。</p></details>
       </header>
 
       <div class="grid-2 photo-grid">
@@ -243,7 +289,16 @@
 
         <div class="card">
           <div class="card-head"><h3>2 · 核对字符并导入</h3><span class="badge" id="tileCount">0 个</span></div>
-          <p class="hint">逐个检查切出的字格：可修改字符、标记部件位置、取消勾选不需要的格子。未填字符的格子不会导入。</p>
+          <div class="review-box">
+            <div class="review-top"><span id="tileReviewText">已填 0 / 0</span><span class="review-alert" id="tileLowAlert"></span></div>
+            <div class="mini-bar"><i id="tileReviewBar"></i></div>
+          </div>
+          <div class="filter-chips tile-filters" id="tileFilters">
+            <button data-tf="all" class="active">全部 <b>0</b></button>
+            <button data-tf="low">低置信 <b>0</b></button>
+            <button data-tf="unfilled">未填 <b>0</b></button>
+          </div>
+          <p class="hint">逐个检查切出的字格：低置信度字格已标黄，建议优先核对；输入后按 Enter 确认并跳到下一格，可修改字符、标记部件位置或取消勾选。</p>
           <div class="tile-tools">
             <label class="check"><input id="tileSelectAll" type="checkbox" checked><span>全选</span></label>
             <select id="tileBulkPosition" aria-label="统一设置位置"></select>
@@ -261,7 +316,8 @@
       <header class="view-head">
         <p class="eyebrow">STEP 03 · 部件推广</p>
         <h2>写少量部首，按 IDS 结构推广到整个字库</h2>
-        <p class="lead">系统把汉字拆成 IDS 结构树（如 好 = ⿰女 子、花 = ⿱艹 化），按每个部件所在位置（左、右、上、下、内、包围…）挑选对应形态的部件并缩放拼合。同一个部件在不同位置写不同形态时自动优先用对应位置；没单独写的位置形态会按「氵←水、忄←心、扌←手」等 20+ 组常见对应自动借用并缩放变形。</p>
+        <p class="lead">按 IDS 结构树和位置形态拼合部件，少量手写就能推广覆盖整个字库。</p>
+        <details class="view-guide"><summary>详细说明</summary><p>系统把汉字拆成 IDS 结构树（如 好 = ⿰女 子、花 = ⿱艹 化），按每个部件所在位置（左、右、上、下、内、包围…）挑选对应形态的部件并缩放拼合。同一个部件在不同位置写不同形态时自动优先用对应位置；没单独写的位置形态会按「氵←水、忄←心、扌←手」等 20+ 组常见对应自动借用并缩放变形。</p></details>
       </header>
 
       <div class="grid-2">
@@ -312,7 +368,8 @@
       <header class="view-head">
         <p class="eyebrow">STEP 04 · AI 补全</p>
         <h2>写少量字，内置 AI 按你的风格补全整个字库</h2>
-        <p class="lead">内置离线神经网络风格迁移（多尺度 AdaIN + 局部交叉注意力 U-Net，ONNX，无需密钥）：以你手写的至多 4 个字形作为风格参考，把任意未写字符的骨架迁移成你的笔迹（笔宽、倾斜、曲率、质感）；汉字会优先用 IDS 部件合成，合成不了的再用神经网络迁移，最后才回退系统字体。也可以额外配置外部字形生成模型端点。</p>
+        <p class="lead">内置离线神经网络风格迁移：从你的手写中学习笔迹，按需补全未写字符。</p>
+        <details class="view-guide"><summary>详细说明</summary><p>以你手写的至多 4 个字形作为风格参考，把任意未写字符的骨架迁移成你的笔迹（笔宽、倾斜、曲率、质感）；汉字会优先用 IDS 部件合成，合成不了的再用神经网络迁移，最后才回退系统字体。所有推理在本机完成，不需要网络或密钥。</p></details>
       </header>
 
       <div class="grid-2">
@@ -320,6 +377,7 @@
           <div class="card-head"><h3>补全字符</h3><span class="pill" id="aiStatusPill">状态</span></div>
           <div id="aiStatusBox" class="status-box">正在读取 AI 引擎…</div>
           <div id="aiStyleBox" class="status-box" style="margin-top:8px">尚未从当前项目学习到风格（手写至少 1 个字即可作为神经网络风格参考，建议 4 个不同结构的汉字）。</div>
+          <div id="aiRefPanel" class="ref-panel"></div>
           <div class="field">
             <label for="aiScope">补全范围</label>
             <select id="aiScope">
@@ -340,6 +398,11 @@
             <input id="aiUseIds" type="checkbox" checked>
             <span>汉字优先用 IDS 部件合成，合成不了的再用神经网络风格迁移</span>
           </label>
+          <div class="field-row threshold-row">
+            <label for="aiThreshold">笔画精细度 <output id="aiThresholdVal">0.50</output></label>
+            <input id="aiThreshold" type="range" min="0.40" max="0.60" step="0.01" value="0.50">
+            <p class="hint" style="margin:0">数值越高，输出笔画越细（默认 0.50）；只影响神经网络风格迁移，修改后保存到当前项目。</p>
+          </div>
           <button id="aiRunBtn" class="btn primary block">AI 补全</button>
           <div id="aiResult" class="result-line"></div>
           <p class="hint">不会覆盖已有手写字形；自动生成的字符可以随时重跑，或在「微调管理」里单独修改、删除。一次最多 3000 字，整份大字符集可多次补全。</p>
@@ -385,7 +448,8 @@ python server.py</pre>
       <header class="view-head">
         <p class="eyebrow">STEP 05 · 微调管理</p>
         <h2>逐字微调变换、位置标签和笔画方向</h2>
-        <p class="lead">缩放、位移、旋转会写入字形变体的变换参数而不破坏原始笔画；同一个字的所有变体会在「导出」时一起打包。手写变体还能查看笔顺并反转单笔方向。</p>
+        <p class="lead">逐字调整缩放、位置、旋转与笔画方向，不破坏原始笔画；方向键可微调位置。</p>
+        <details class="view-guide"><summary>详细说明</summary><p>缩放、位移、旋转会写入字形变体的变换参数而不破坏原始笔画；同一个字的所有变体会在「导出」时一起打包。手写变体还能查看笔顺并反转单笔方向。微调时橙色是保存位置，黑色是当前效果；可用「居中」「适配字号」和方向键快速校准。</p></details>
       </header>
 
       <div class="tune-layout">
@@ -404,7 +468,7 @@ python server.py</pre>
           <div class="card-head"><h3>微调「<span id="tuneCharTitle">–</span>」</h3><span class="badge" id="tuneVariantBadge">—</span></div>
           <div id="tuneVariants" class="variant-tabs"></div>
           <div class="tune-stage-wrap">
-            <div class="tune-stage"><canvas id="tuneCanvas" width="800" height="800"></canvas></div>
+            <div class="tune-stage"><canvas id="tuneCanvas" width="800" height="800" tabindex="0" aria-label="字形微调画布，方向键可微调位置"></canvas></div>
             <div class="tune-fields">
               <div class="field-row"><label for="tuneSx">水平缩放 <output id="tuneSxVal">1.00</output></label><input id="tuneSx" type="range" min="0.5" max="1.8" step="0.01" value="1"></div>
               <div class="field-row"><label for="tuneSy">垂直缩放 <output id="tuneSyVal">1.00</output></label><input id="tuneSy" type="range" min="0.5" max="1.8" step="0.01" value="1"></div>
@@ -414,10 +478,15 @@ python server.py</pre>
               <div class="field"><label for="tunePosition">部件位置</label><select id="tunePosition"></select></div>
               <div class="field"><label for="tuneNote">备注</label><input id="tuneNote" maxlength="60" placeholder="例如：第二版手写 / 左部专用"></div>
               <div class="tune-actions">
-                <button id="tuneResetBtn" class="btn ghost small">重置变换</button>
+                <button id="tuneCenterBtn" class="btn ghost small" type="button" title="把字形重心/包围盒居中到字格">居中</button>
+                <button id="tuneFitBtn" class="btn ghost small" type="button" title="等比缩放使字形适配安全区">适配字号</button>
+                <button id="tuneResetBtn" class="btn ghost small">重置</button>
+              </div>
+              <div class="tune-actions tune-save-row">
                 <button id="tuneSaveBtn" class="btn primary">保存微调</button>
                 <button id="tuneDeleteBtn" class="btn danger ghost small">删除字形</button>
               </div>
+              <p class="hint" id="tuneBBoxHint">选中字形后可查看实时包围盒；在画布上按方向键可每次移动 0.005（Shift 为 0.01）。</p>
             </div>
           </div>
           <div id="tuneStrokesPanel" class="strokes-panel hidden"></div>
@@ -430,7 +499,8 @@ python server.py</pre>
       <header class="view-head">
         <p class="eyebrow">STEP 06 · 导出字体</p>
         <h2>打包成可安装的 TTF / WOFF 字体</h2>
-        <p class="lead">按字表逐字收集你的字形：手写 / 照片 / 外部 AI 变体优先，其次是部件推广与神经网络风格迁移补全，最后才用系统字体原样回退。每个字的所有变体会一起打包并写入 OpenType 多字形特性（rand 随机候选 / calt 相邻轮换）。</p>
+        <p class="lead">按字表收集、补齐并打包为可安装的 TTF / WOFF，支持多字形随机与轮换。</p>
+        <details class="view-guide"><summary>详细说明</summary><p>手写 / 照片变体优先，其次是部件推广与神经网络风格迁移补全，最后才用系统字体原样回退。每个字的所有变体会一起打包并写入 OpenType 多字形特性（rand 随机候选 / calt 相邻轮换）。导出前可在覆盖检查里看到缺口并直接去补全。</p></details>
       </header>
 
       <div class="grid-2">
@@ -461,6 +531,12 @@ python server.py</pre>
             <input id="exportStyleFill" type="checkbox" checked>
             <span>对仍缺字形的字符启用神经网络风格迁移（转成你的手写风格）</span>
           </label>
+          <div class="readiness-box" id="exportReadiness">
+            <div class="readiness-head"><span>导出范围覆盖检查</span><b id="exportReadinessPct">—</b></div>
+            <div class="mini-bar"><i id="exportReadinessBar"></i></div>
+            <p class="hint" id="exportReadinessText">选择字库后可查看覆盖情况。</p>
+            <button id="exportReadinessAiBtn" class="btn ghost small" type="button">去补全缺字 →</button>
+          </div>
           <button id="buildBtn" class="btn primary block">生成字体</button>
           <p class="hint">多字形会写入 OpenType <code>rand</code>（随机候选）与 <code>calt</code>（相邻相同字循环轮换）特性。不同排版引擎对 <code>rand</code> 支持不一，<code>calt</code> 在主流浏览器中稳定生效。</p>
         </div>
@@ -482,6 +558,7 @@ python server.py</pre>
   </main>
 </div>
 
+<button id="mobileSaveBtn" class="mobile-save-fab" type="button">✓ 保存字形</button>
 <div id="toastHost" class="toast-host" aria-live="polite"></div>
 
 <div id="modalHost" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">

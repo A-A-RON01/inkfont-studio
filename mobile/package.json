@@ -1,7 +1,7 @@
 {
   "name": "inkfont-studio-mobile",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Capacitor shell for InkFont Studio (Android / iOS). The bundled UI runs fully offline with the on-device engine (OCR, IDS, style transfer, TTF/WOFF export); no backend needed.",
   "scripts": {
     "sync:web": "python3 ../scripts/sync_mobile.py",

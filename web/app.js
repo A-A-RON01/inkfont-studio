@@ -54,6 +54,13 @@ const QUICK_RADICALS = [
 ];
 const QUICK_MAP = Object.fromEntries(QUICK_RADICALS);
 const MAX_QUEUE = 800;
+const TAB_META = {
+  write: ['01', '手写捕捉'], photo: ['02', '照片识别'], radical: ['03', '部件推广'],
+  ai: ['04', 'AI 补全'], tune: ['05', '微调管理'], export: ['06', '导出字体'],
+};
+function pref(key, fallback) {
+  try { const v = localStorage.getItem(key); return v == null ? fallback : v; } catch (e) { return fallback; }
+}
 
 function getApiBase() {
   try { return (localStorage.getItem('inkfont.apiBase') || window.INKFONT_API_BASE || '').replace(/\/+$/, ''); }
@@ -100,10 +107,12 @@ const state = {
   write: {
     queue: ['永'], current: '永', drafts: new Map(), strokes: [], drawing: null,
     positions: {}, width: 0.07, pressureOn: true, showOrder: true, brush: 'pen',
+    redo: [], grid: pref('inkfont.grid', 'mi'), stabilize: pref('inkfont.stabilize', '1') !== '0',
   },
   photo: freshPhoto(),
   synth: { last: null },
   tune: { char: null, vid: null, filter: 'all', search: '', transform: identityTransform() },
+  coverage: null,
   // keep explain state inside DOM
   export: { result: null, font: null },
 };
@@ -112,7 +121,7 @@ function identityTransform() { return { sx: 1, sy: 1, dx: 0, dy: 0, rot: 0 }; }
 function freshPhoto() {
   return {
     file: null, img: null, url: null, imageId: null, origW: 0, origH: 0,
-    mode: 'auto', tiles: [], segmentation: '', highlight: -1,
+    mode: 'auto', tiles: [], segmentation: '', highlight: -1, filter: 'all',
   };
 }
 
@@ -183,6 +192,11 @@ function procChar(btn) {
 /* ================================ BOOT =================================== */
 function bindStaticEvents() {
   $$('.nav-item').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
+  const qe = $('#quickExportBtn'); if (qe) qe.addEventListener('click', () => setTab('export'));
+  const hb = $('#topbarHelpBtn'); if (hb) hb.addEventListener('click', () => {
+    const guides = $$('.view.active .view-guide');
+    if (guides.length) { const open = !guides[0].open; guides.forEach((d) => { d.open = open; }); }
+  });
 
   $('#projectSelect').addEventListener('change', async (e) => {
     try { await openProject(e.target.value); } catch (err) { toast('打开项目失败：' + err.message, 'error'); }
@@ -230,6 +244,8 @@ function bindStaticEvents() {
       e.preventDefault(); saveGlyph();
     } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && state.tab === 'write' && !typing) {
       e.preventDefault(); undoStroke();
+    } else if ((e.ctrlKey || e.metaKey) && ((!e.shiftKey && e.key.toLowerCase() === 'y') || (e.shiftKey && e.key.toLowerCase() === 'z')) && state.tab === 'write' && !typing) {
+      e.preventDefault(); redoStroke();
     }
   });
 
@@ -370,6 +386,7 @@ function updateExportCharsetUI() {
   $('#exportCharsetHint').textContent = id === 'custom'
     ? '只打包你在下方列出的字符（按输入顺序去重）。'
     : `共 ${n} 个字符。每个字依次取：手写/照片/外部 AI → 部件合成 → 神经网络风格迁移${fbOn ? ' → 系统字体回退' : ''}。`;
+  renderExportReadiness();
 }
 function updateAiCharsetHint() {
   const sel = $('#aiCharset'); if (!sel) return;
@@ -417,6 +434,8 @@ async function openProject(pid) {
   state.write.positions = {};
   state.tune = { char: null, vid: null, filter: 'all', search: '', transform: identityTransform() };
   state.synth.last = null;
+  state.coverage = null;
+  coverageSeq++;
   state.export.result = null;
   if (state.export.font) { try { document.fonts.delete(state.export.font); } catch (e) {} state.export.font = null; }
 
@@ -460,14 +479,92 @@ async function refreshProject(opts = {}) {
 
 function renderSummary() {
   const s = summaryOf(state.project);
-  const src = s.by_source || {};
-  const hand = (src.hand || 0) + (src.photo || 0) + (src.ai || 0) + (src.style || 0);
-  const auto = (src.component || 0) + (src.hybrid || 0);
-  $('#sideTotal').textContent = `${s.chars || 0} 字`;
-  $('#sideHand').textContent = hand;
-  $('#sideAuto').textContent = auto;
+  $('#sideTotal').textContent = `${s.chars || 0} 字已建档`;
   $('#sideVariants').textContent = s.variants || 0;
-  $('#sideHandBar').style.width = `${Math.round((hand / Math.max(1, s.chars || 0)) * 100)}%`;
+  renderCoverage();
+  scheduleCoverageRefresh();
+}
+
+let coverageTimer = 0, coverageSeq = 0;
+function currentCoverageCharset() {
+  const sel = $('#exportCharset');
+  const id = sel && sel.value && sel.value !== 'custom' ? sel.value : 'gb2312';
+  return id;
+}
+function scheduleCoverageRefresh(delay = 60) {
+  clearTimeout(coverageTimer);
+  coverageTimer = setTimeout(refreshCoverage, delay);
+}
+async function refreshCoverage() {
+  if (!state.project) return;
+  const pid = state.project.id;
+  const cid = currentCoverageCharset();
+  const seq = ++coverageSeq;
+  try {
+    const cov = await api(`${procChar()}/coverage?charset=${encodeURIComponent(cid)}`);
+    if (seq !== coverageSeq || !state.project || state.project.id !== pid) return;
+    state.coverage = Object.assign({}, cov, { charset: cid, projectId: pid });
+    renderCoverage();
+  } catch (e) { /* coverage is a non-critical enhancement */ }
+}
+function renderCoverage() {
+  const cov = state.coverage && state.project && state.coverage.projectId === state.project.id ? state.coverage : null;
+  const s = summaryOf(state.project);
+  const total = cov ? Number(cov.total) || 0 : 0;
+  const covered = cov ? Number(cov.covered) || 0 : 0;
+  const pct = total ? Math.round((covered / total) * 100) : 0;
+  const charset = cov ? String(cov.charset || 'gb2312').toUpperCase() : 'GB2312';
+  const ring = $('#coverageRingFill');
+  if (ring) {
+    const C = 2 * Math.PI * 26;
+    ring.style.strokeDasharray = C.toFixed(3);
+    ring.style.strokeDashoffset = (C * (1 - pct / 100)).toFixed(3);
+  }
+  const set = (id, v) => { const el = $('#' + id); if (el) el.textContent = v; };
+  set('coveragePct', total ? `${pct}%` : '—');
+  set('sideCharset', charset);
+  set('sideCovered', covered);
+  set('sideTarget', total || '—');
+  set('sideTotal', `${s.chars || 0} 字已建档`);
+  set('sideHand', cov ? cov.manual || 0 : 0);
+  set('sideAuto', cov ? cov.component || 0 : 0);
+  set('sideStyle', cov ? cov.style || 0 : 0);
+  set('sideMissing', cov ? cov.missing || 0 : 0);
+  set('sideVariants', s.variants || 0);
+  const bar = $('#sideHandBar'); if (bar) bar.style.width = `${pct}%`;
+  const tp = $('#topbarProgress');
+  if (tp) tp.textContent = cov ? `${charset} · ${covered} / ${total} 字（${pct}%）` : `${s.chars || 0} 字已建档`;
+  renderExportReadiness();
+}
+function renderExportReadiness() {
+  const sel = $('#exportCharset');
+  const box = $('#exportReadiness');
+  if (!sel || !box) return;
+  const id = sel.value;
+  const pctEl = $('#exportReadinessPct'), bar = $('#exportReadinessBar'), text = $('#exportReadinessText'), btn = $('#exportReadinessAiBtn');
+  if (id === 'custom') {
+    pctEl.textContent = '自定义';
+    bar.style.width = '0%';
+    text.textContent = '只打包上方输入的自定义字符；重复字符会去重。';
+    btn.classList.add('hidden');
+    return;
+  }
+  btn.classList.remove('hidden');
+  const cov = state.coverage && state.coverage.charset === id ? state.coverage : null;
+  if (!cov) {
+    pctEl.textContent = '…';
+    bar.style.width = '0%';
+    text.textContent = '正在统计这个字库的覆盖情况…';
+    btn.textContent = '去 AI 补全缺字 →';
+    return;
+  }
+  const total = Number(cov.total) || 0;
+  const covered = Number(cov.covered) || 0;
+  const pct = total ? Math.round((covered / total) * 100) : 0;
+  pctEl.textContent = `${pct}%（${covered} / ${total}）`;
+  bar.style.width = `${pct}%`;
+  text.textContent = `手写 ${cov.manual || 0} · 部件合成 ${cov.component || 0} · 神经网络 ${cov.style || 0} · 仍缺 ${cov.missing || 0}`;
+  btn.textContent = (cov.missing || 0) > 0 ? `去 AI 补全 ${cov.missing} 个缺字 →` : '查看 AI 补全 →';
 }
 
 /* ================================ WRITE ================================== */
@@ -499,8 +596,19 @@ function bindWriteEvents() {
   $('#pressureToggle').addEventListener('change', (e) => { state.write.pressureOn = e.target.checked; });
   $('#orderToggle').addEventListener('change', (e) => { state.write.showOrder = e.target.checked; drawWriteCanvas(); });
   $('#undoStrokeBtn').addEventListener('click', undoStroke);
+  $('#redoStrokeBtn').addEventListener('click', redoStroke);
   $('#clearCanvasBtn').addEventListener('click', clearCanvas);
   $('#saveGlyphBtn').addEventListener('click', saveGlyph);
+  const msb = $('#mobileSaveBtn'); if (msb) msb.addEventListener('click', saveGlyph);
+  $('#gridStyle').addEventListener('change', (e) => {
+    state.write.grid = e.target.value;
+    try { localStorage.setItem('inkfont.grid', state.write.grid); } catch (err) {}
+    drawWriteCanvas();
+  });
+  $('#stabilizeToggle').addEventListener('change', (e) => {
+    state.write.stabilize = e.target.checked;
+    try { localStorage.setItem('inkfont.stabilize', state.write.stabilize ? '1' : '0'); } catch (err) {}
+  });
 
   $('#prevCharBtn').addEventListener('click', () => stepChar(-1));
   $('#nextCharBtn').addEventListener('click', () => stepChar(1));
@@ -551,6 +659,8 @@ function renderWriteAll() {
   posSel.value = state.write.positions[currentChar()] || suggestedPos(currentChar());
   const brushSel = $('#brushStyle');
   if (brushSel) brushSel.value = state.write.brush || 'pen';
+  const gs = $('#gridStyle'); if (gs) gs.value = state.write.grid || 'mi';
+  const st = $('#stabilizeToggle'); if (st) st.checked = state.write.stabilize !== false;
   renderWriteHeader();
   renderQueue();
   renderQuickRadicals();
@@ -672,6 +782,7 @@ function setWriteChar(ch) {
   if (state.write.drawing) return;
   if (state.write.current && state.write.current !== ch) saveDraft();
   state.write.current = ch;
+  state.write.redo = [];
   const draft = state.write.drafts.get(ch);
   state.write.strokes = draft ? draft.map((s) => ({ width: s.width, brush: s.brush || 'pen', points: s.points.map((p) => [p[0], p[1], p[2]]) })) : [];
   state.write.drawing = null;
@@ -719,6 +830,7 @@ async function saveGlyph() {
     state.write.drafts.delete(ch);
     state.write.strokes = [];
     state.write.drawing = null;
+    state.write.redo = [];
     await refreshProject({ tune: false });
     toast(`已保存「${displayChar(ch)}」· ${res.variant.id}`, 'success');
     // move to the next unsaved character in the queue, if any
@@ -734,17 +846,36 @@ async function saveGlyph() {
   }, '保存中…');
 }
 
+function cloneStroke(s) {
+  return { width: s.width, brush: s.brush || state.write.brush || 'pen', points: s.points.map((p) => [p[0], p[1], p[2]]) };
+}
+function updateWriteHistoryUI() {
+  const undo = $('#undoStrokeBtn'), redo = $('#redoStrokeBtn');
+  if (undo) undo.disabled = !state.write.strokes.length;
+  if (redo) redo.disabled = !state.write.redo.length;
+  const cnt = $('#canvasStrokeCount');
+  if (cnt) cnt.textContent = `${state.write.strokes.length} 笔`;
+}
 function undoStroke() {
   if (!state.write.strokes.length) return;
-  state.write.strokes.pop();
+  const removed = state.write.strokes.pop();
+  state.write.redo.push(cloneStroke(removed));
   saveDraft();
   drawWriteCanvas();
-  toast('已撤销最后一笔', '', 1200);
+  toast('已撤销最后一笔（Ctrl+Y 可重做）', '', 1500);
 }
-
+function redoStroke() {
+  if (!state.write.redo.length) return;
+  const st = state.write.redo.pop();
+  state.write.strokes.push(cloneStroke(st));
+  saveDraft();
+  drawWriteCanvas();
+  toast('已重做一笔', '', 1200);
+}
 function clearCanvas() {
-  if (!state.write.strokes.length) return;
+  if (!state.write.strokes.length && !state.write.redo.length) return;
   state.write.strokes = [];
+  state.write.redo = [];
   state.write.drawing = null;
   state.write.drafts.delete(currentChar());
   drawWriteCanvas();
@@ -794,8 +925,9 @@ function onPointerDown(e) {
   try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
   const p0 = pointerPos(e, canvas);
   const stroke = { width: state.write.width, brush: state.write.brush, points: [p0] };
+  state.write.redo = [];
   state.write.strokes.push(stroke);
-  state.write.drawing = { pointerId: e.pointerId, stroke };
+  state.write.drawing = { pointerId: e.pointerId, stroke, lastRaw: p0 };
   setPenBadge(e.pointerType, p0[2]);
   updatePressureUI(e.pointerType === 'pen' ? p0[2] : 0.5);
   drawWriteCanvas();
@@ -813,7 +945,15 @@ function onPointerMove(e) {
   const pts = d.stroke.points;
   let changed = false;
   for (const ev of events) {
-    const p = pointerPos(ev, canvas);
+    const raw = pointerPos(ev, canvas);
+    d.lastRaw = raw;
+    let p = raw;
+    // Mouse/touch stabilizer; stylus pens keep raw precision.
+    if (state.write.stabilize !== false && e.pointerType !== 'pen') {
+      const last = pts[pts.length - 1];
+      const alpha = e.pointerType === 'touch' ? 0.42 : 0.58;
+      p = [last[0] + (raw[0] - last[0]) * alpha, last[1] + (raw[1] - last[1]) * alpha, raw[2]];
+    }
     const last = pts[pts.length - 1];
     const dx = p[0] - last[0], dy = p[1] - last[1];
     if (Math.hypot(dx, dy) > 0.0018 || Math.abs(p[2] - last[2]) > 0.07) {
@@ -839,7 +979,7 @@ function pressureFactor(p) {
   return clamp(0.55 + 0.9 * clamp(p, 0, 1), 0.38, 1.45);
 }
 
-function drawPaperGrid(ctx, S) {
+function drawPaperGrid(ctx, S, style) {
   ctx.save();
   ctx.fillStyle = '#fdfbf6';
   ctx.fillRect(0, 0, S, S);
@@ -847,22 +987,27 @@ function drawPaperGrid(ctx, S) {
   const x0 = pad, y0 = pad, x1 = S - pad, y1 = S - pad;
   // faint paper wash
   const g = ctx.createLinearGradient(0, 0, S, S);
-  g.addColorStop(0, 'rgba(255,255,255,0.6)');
+  g.addColorStop(0, 'rgba(255,255,255,0.62)');
   g.addColorStop(1, 'rgba(246,238,225,0.5)');
   ctx.fillStyle = g; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-  ctx.strokeStyle = 'rgba(196,69,44,.24)';
-  ctx.lineWidth = Math.max(1, S * 0.0016);
-  ctx.setLineDash([S * 0.012, S * 0.012]);
-  ctx.beginPath();
-  ctx.moveTo(S / 2, y0); ctx.lineTo(S / 2, y1);
-  ctx.moveTo(x0, S / 2); ctx.lineTo(x1, S / 2);
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(196,69,44,.15)';
-  ctx.setLineDash([S * 0.009, S * 0.016]);
-  ctx.beginPath();
-  ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
-  ctx.moveTo(x1, y0); ctx.lineTo(x0, y1);
-  ctx.stroke();
+  const grid = style || 'mi';
+  if (grid !== 'blank') {
+    ctx.strokeStyle = 'rgba(196,69,44,.24)';
+    ctx.lineWidth = Math.max(1, S * 0.0016);
+    ctx.setLineDash([S * 0.012, S * 0.012]);
+    ctx.beginPath();
+    ctx.moveTo(S / 2, y0); ctx.lineTo(S / 2, y1);
+    ctx.moveTo(x0, S / 2); ctx.lineTo(x1, S / 2);
+    ctx.stroke();
+  }
+  if (grid === 'mi') {
+    ctx.strokeStyle = 'rgba(196,69,44,.15)';
+    ctx.setLineDash([S * 0.009, S * 0.016]);
+    ctx.beginPath();
+    ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+    ctx.moveTo(x1, y0); ctx.lineTo(x0, y1);
+    ctx.stroke();
+  }
   ctx.setLineDash([]);
   ctx.strokeStyle = 'rgba(29,27,24,.22)';
   ctx.lineWidth = Math.max(1, S * 0.0018);
@@ -954,9 +1099,10 @@ function drawWriteCanvas() {
   const dpr = c.width / w;
   const ctx = c.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  drawPaperGrid(ctx, w);
+  drawPaperGrid(ctx, w, state.write.grid);
   for (const s of state.write.strokes) drawStroke(ctx, s, w);
   if (state.write.showOrder) drawStrokeOrder(ctx, state.write.strokes, w);
+  updateWriteHistoryUI();
 }
 
 function renderCurrentVariants() {
@@ -1149,6 +1295,9 @@ function bindPhotoEvents() {
       const ch = firstChar(t.value);
       t.value = ch;
       tile.char = ch;
+      tile.reviewed = true;
+      el.classList.toggle('unfilled', !ch);
+      el.classList.remove('low-conf');
       updateTileMethod(el, tile);
       drawPhotoStage();
       updateImportState();
@@ -1162,6 +1311,7 @@ function bindPhotoEvents() {
     const tile = state.photo.tiles[Number(el.dataset.i)];
     if (!tile) return;
     tile.char = firstChar(t.value);
+    el.classList.toggle('unfilled', !tile.char);
     drawPhotoStage();
     updateImportState();
   });
@@ -1173,6 +1323,7 @@ function bindPhotoEvents() {
     if (!tile) return;
     const ch = firstChar(t.value);
     t.value = ch; tile.char = ch;
+    el.classList.toggle('unfilled', !ch);
     drawPhotoStage(); updateImportState();
   });
   grid.addEventListener('click', (e) => {
@@ -1199,17 +1350,53 @@ function bindPhotoEvents() {
   });
 
   $('#tileClearChars').addEventListener('click', () => {
-    state.photo.tiles.forEach((t) => { t.char = ''; });
+    state.photo.tiles.forEach((t) => { t.char = ''; t.reviewed = false; });
     $$('.tile', grid).forEach((el, i) => {
       const inp = el.querySelector('.tile-char'); if (inp) inp.value = '';
+      el.classList.add('unfilled');
+      el.classList.toggle('low-conf', tileIsLow(state.photo.tiles[i]));
       updateTileMethod(el, state.photo.tiles[i]);
     });
     drawPhotoStage();
     updateImportState();
+    applyTileFilter();
   });
 
   $('#photoImportBtn').addEventListener('click', importPhotoTiles);
   $('#photoStage').addEventListener('click', onPhotoStageClick);
+
+  const filters = $('#tileFilters');
+  if (filters) filters.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-tf]'); if (!b) return;
+    state.photo.filter = b.dataset.tf;
+    $$('#tileFilters button').forEach((x) => x.classList.toggle('active', x === b));
+    updateImportState();
+    applyTileFilter();
+  });
+  grid.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || !e.target.matches('.tile-char')) return;
+    e.preventDefault();
+    const el = e.target.closest('.tile');
+    const idx = el ? Number(el.dataset.i) : -1;
+    if (el) {
+      const tile = state.photo.tiles[idx];
+      if (tile) {
+        tile.reviewed = true;
+        el.classList.remove('low-conf');
+        updateTileMethod(el, tile);
+        drawPhotoStage();
+        updateImportState();
+      }
+    }
+    for (let k = idx + 1; k < state.photo.tiles.length; k++) {
+      const next = grid.querySelector(`.tile[data-i="${k}"] .tile-char`);
+      if (next && !next.closest('.tile.filtered-out')) { next.focus(); next.select(); return; }
+    }
+    e.target.blur();
+  });
+  grid.addEventListener('focusout', (e) => {
+    if (e.target.matches('.tile-char')) setTimeout(() => applyTileFilter(), 120);
+  });
 }
 
 function resetPhotoUI(skipState = false) {
@@ -1218,6 +1405,7 @@ function resetPhotoUI(skipState = false) {
     state.photo = freshPhoto();
   }
   const drop = $('#photoDrop'); if (!drop) return;
+  state.photo.filter = 'all';
   drop.classList.remove('hidden', 'drag');
   $('#photoStageWrap').classList.add('hidden');
   $('#photoInput').value = '';
@@ -1239,6 +1427,8 @@ function resetPhotoUI(skipState = false) {
   if ($('#photoEngineHint')) $('#photoEngineHint').textContent = ocr && ocr.available
     ? `内置 OCR 可用：${ocr.engine || 'PP-OCRv6'}（${ocr.langs || '中文/英文/数字'}，本地离线${ocr.bundled ? '，已随包内置' : ''}）`
     : '当前环境没有可用 OCR：可改用模板预填或自动切分 + 手动填字。';
+  $$('#tileFilters button').forEach((b) => b.classList.toggle('active', b.dataset.tf === 'all'));
+  renderPhotoReview();
 }
 
 function handlePhotoFile(file) {
@@ -1327,6 +1517,8 @@ async function runSegmentation() {
       selected: true, position: 'default',
     }));
     ph.highlight = -1;
+    ph.filter = 'all';
+    $$('#tileFilters button').forEach((b) => b.classList.toggle('active', b.dataset.tf === 'all'));
     renderTiles();
     if (ph.img) drawPhotoStage();
     updateImportState();
@@ -1335,7 +1527,9 @@ async function runSegmentation() {
       $('#tileGrid').className = 'tile-grid empty-state';
       $('#tileGrid').textContent = '没有切出字格。自动切分找不到独立的连通域时，请改用网格切分。';
     } else {
-      toast(`切出 ${ph.tiles.length} 个字格（${res.segmentation === 'grid' ? '网格' : '自动'}），请核对字符`, 'success');
+      const low = ph.tiles.filter(tileIsLow).length;
+      const unfilled = ph.tiles.filter((t) => !t.char).length;
+      toast(`切出 ${ph.tiles.length} 个字格（${res.segmentation === 'grid' ? '网格' : '自动'}），已填 ${ph.tiles.length - unfilled}${low ? `，${low} 格低置信建议核对` : ''}`, low ? 'warn' : 'success', low ? 4200 : 3000);
     }
   }, '切字中…');
 }
@@ -1346,7 +1540,7 @@ function methodText(t) {
     let c = t.confidence;
     if (c != null && c <= 1.0) c *= 100;
     const eng = t.ocr_engine ? String(t.ocr_engine).split(' ')[0] : 'OCR';
-    return `${eng}${c != null ? ' ' + Math.round(c) + '%' : ''}`;
+    return `${eng}${c != null ? ' ' + Math.round(c) + '%' : ''}${t.reviewed ? ' · 已核对' : ''}`;
   }
   return '';
 }
@@ -1356,30 +1550,82 @@ function updateTileMethod(el, tile) {
   if (p) p.textContent = methodText(tile);
 }
 
+function tileConfidence(t) {
+  if (t.method !== 'ocr' || t.confidence == null) return null;
+  let c = Number(t.confidence);
+  if (!isFinite(c)) return null;
+  if (c <= 1.0) c *= 100;
+  return c;
+}
+function tileIsLow(t) {
+  if (t.reviewed) return false;
+  const c = tileConfidence(t);
+  return c != null && c < 85;
+}
 function renderTiles() {
   const grid = $('#tileGrid');
   const ph = state.photo;
   if (!ph.tiles.length) {
     grid.className = 'tile-grid empty-state';
     grid.textContent = '没有切出字格。';
+    renderPhotoReview();
     return;
   }
   grid.className = 'tile-grid';
-  grid.innerHTML = ph.tiles.map((t, i) => `
-    <div class="tile ${t.selected ? 'selected' : ''}" data-i="${i}">
+  grid.innerHTML = ph.tiles.map((t, i) => {
+    const low = tileIsLow(t), unfilled = !t.char;
+    const cls = ['tile', t.selected ? 'selected' : '', low ? 'low-conf' : '', unfilled ? 'unfilled' : ''].filter(Boolean).join(' ');
+    const title = low ? `OCR 置信度 ${Math.round(tileConfidence(t))}%，建议核对` : (unfilled ? '未填字符，不会导入' : '');
+    return `
+    <div class="${cls}" data-i="${i}" title="${esc(title)}">
       <canvas class="tile-thumb" width="160" height="160"></canvas>
       <span class="tile-index">#${i + 1}</span>
       <label class="tile-check" title="导入此格"><input type="checkbox" ${t.selected ? 'checked' : ''}></label>
       <div class="tile-row">
-        <input class="tile-char" type="text" maxlength="4" value="${esc(t.char || '')}" placeholder="字" autocomplete="off" spellcheck="false">
+        <input class="tile-char" type="text" maxlength="4" value="${esc(t.char || '')}" placeholder="字" autocomplete="off" spellcheck="false" enterkeyhint="next">
         <select class="tile-pos" title="部件位置">${posShortOptionsHtml(t.position || 'default')}</select>
       </div>
       <p class="tile-method">${esc(methodText(t))}</p>
-    </div>`).join('');
+    </div>`;
+  }).join('');
   ph.tiles.forEach((t, i) => {
     const cv = grid.children[i] && grid.children[i].querySelector('canvas.tile-thumb');
     if (cv) drawTileThumb(cv, t);
   });
+  updateImportState();
+  applyTileFilter();
+}
+
+function applyTileFilter() {
+  if (state.tab !== 'photo') return;
+  const filter = state.photo.filter || 'all';
+  $$('#tileGrid .tile').forEach((el) => {
+    const t = state.photo.tiles[Number(el.dataset.i)];
+    if (!t) return;
+    let show = true;
+    if (filter === 'low') show = tileIsLow(t);
+    else if (filter === 'unfilled') show = !t.char;
+    el.classList.toggle('filtered-out', !show);
+  });
+}
+
+function renderPhotoReview() {
+  const tiles = state.photo.tiles || [];
+  const total = tiles.length;
+  const filled = tiles.filter((t) => t.char).length;
+  const ready = tiles.filter((t) => t.selected && t.char).length;
+  const low = tiles.filter(tileIsLow).length;
+  const unfilled = tiles.filter((t) => !t.char).length;
+  const txt = $('#tileReviewText');
+  if (txt) txt.textContent = total ? `已填 ${filled} / ${total} · 可导入 ${ready} 格` : '已填 0 / 0';
+  const bar = $('#tileReviewBar'); if (bar) bar.style.width = `${total ? Math.round((filled / total) * 100) : 0}%`;
+  const alert = $('#tileLowAlert');
+  if (alert) {
+    alert.textContent = low ? `⚠ ${low} 格低置信，建议优先核对` : (unfilled ? `${unfilled} 格未填` : (total ? '全部已核对' : ''));
+    alert.classList.toggle('danger', !low && unfilled > 0 && filled === 0);
+  }
+  const setCount = (key, n) => { const b = document.querySelector(`#tileFilters button[data-tf="${key}"] b`); if (b) b.textContent = n; };
+  setCount('all', total); setCount('low', low); setCount('unfilled', unfilled);
 }
 
 function drawTileThumb(canvas, tile) {
@@ -1407,6 +1653,7 @@ function updateImportState() {
   const btn = $('#photoImportBtn');
   btn.disabled = count === 0;
   btn.textContent = count ? `导入选中字形（${count}）` : '导入选中字形';
+  renderPhotoReview();
 }
 
 function onPhotoStageClick(e) {
@@ -1630,6 +1877,52 @@ function bindAiEvents() {
   $('#aiRunBtn').addEventListener('click', runAiCompletion);
   $('#aiScope').addEventListener('change', updateAiScopeUI);
   $('#aiCharset').addEventListener('change', updateAiCharsetHint);
+  const th = $('#aiThreshold');
+  if (th) {
+    th.addEventListener('input', () => { const out = $('#aiThresholdVal'); if (out) out.textContent = Number(th.value).toFixed(2); });
+    th.addEventListener('change', async () => {
+      const val = Math.max(0.35, Math.min(0.65, Number(th.value) || 0.5));
+      if (!state.project) return;
+      try {
+        await api(`${procChar()}`, { method: 'PATCH', body: { settings: { style_threshold: val } } });
+        if (state.project && state.project.settings) state.project.settings.style_threshold = val;
+        toast(`笔画精细度已保存为 ${val.toFixed(2)}`, 'success', 1600);
+      } catch (e) { toast('保存笔画精细度失败：' + e.message, 'error'); }
+    });
+  }
+}
+
+function manualStyleRefEntries() {
+  const out = [];
+  let order = 0;
+  for (const [ch, g] of Object.entries((state.project && state.project.glyphs) || {})) {
+    const v = ((g && g.variants) || []).find((vv) => vv && !vv.auto && !['system', 'component', 'hybrid', 'style', 'fallback'].includes(vv.source));
+    if (v) out.push({ ch, v, cjk: (ch.codePointAt(0) || 0) >= 0x2E80, order: order++ });
+  }
+  // Same preference as the offline collector: CJK manual glyphs first, insertion order otherwise.
+  out.sort((a, b) => (a.cjk === b.cjk ? a.order - b.order : (a.cjk ? -1 : 1)));
+  return out;
+}
+
+function renderAiRefs() {
+  const host = $('#aiRefPanel');
+  if (!host) return;
+  const entries = manualStyleRefEntries();
+  const used = entries.slice(0, 4);
+  const slots = [];
+  for (let i = 0; i < 4; i++) {
+    const e = used[i];
+    if (e) slots.push(`<div class="ref-slot filled" title="手写参考：${esc(e.ch)}"><canvas width="120" height="120" data-ref-i="${i}"></canvas><span>${esc(e.ch)}</span><small>参考 ${i + 1}</small></div>`);
+    else slots.push('<div class="ref-slot empty">+ 再写一个字</div>');
+  }
+  const note = used.length
+    ? `神经网络会使用前 ${used.length} 个手写参考${entries.length > 4 ? '（更早的手写优先，超过 4 个的字不会送入网络）' : ''}${used.length < 4 ? '；不足 4 个会自动重复使用' : ''}。`
+    : '还没有手写参考：先到「手写捕捉」写 1–4 个不同结构的字，AI 补全就会更像你的笔迹。';
+  host.innerHTML = slots.join('') + `<p class="ref-panel-caption">${note}</p>`;
+  used.forEach((e, i) => {
+    const cv = host.querySelector(`canvas[data-ref-i="${i}"]`);
+    if (cv) paintVariantThumb(cv, e.v);
+  });
 }
 
 function updateAiScopeUI() {
@@ -1641,6 +1934,13 @@ function updateAiScopeUI() {
 async function loadStyleAnalysis() {
   const box = $('#aiStyleBox');
   if (!box || !state.project) return;
+  const th = $('#aiThreshold'), thOut = $('#aiThresholdVal');
+  if (th) {
+    const val = Math.max(0.4, Math.min(0.6, Number((state.project.settings || {}).style_threshold ?? 0.5) || 0.5));
+    th.value = val.toFixed(2);
+    if (thOut) thOut.textContent = Number(th.value).toFixed(2);
+  }
+  renderAiRefs();
   try {
     const a = await api(`${procChar()}/style/analyze`);
     if (!state.project) return;
@@ -1762,6 +2062,24 @@ function bindTuneEvents() {
     setTuneSliders(state.tune.transform);
     drawTuneCanvas();
   });
+  const centerBtn = $('#tuneCenterBtn'); if (centerBtn) centerBtn.addEventListener('click', centerTuneGlyph);
+  const fitBtn = $('#tuneFitBtn'); if (fitBtn) fitBtn.addEventListener('click', fitTuneGlyph);
+  const tuneCanvas = $('#tuneCanvas');
+  if (tuneCanvas) tuneCanvas.addEventListener('keydown', (e) => {
+    const key = e.key;
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return;
+    if (!currentTuneVariant()) return;
+    e.preventDefault();
+    const step = e.shiftKey ? 0.01 : 0.005;
+    const tr = readTuneSliders();
+    if (key === 'ArrowLeft') tr.dx -= step;
+    else if (key === 'ArrowRight') tr.dx += step;
+    else if (key === 'ArrowUp') tr.dy += step;
+    else if (key === 'ArrowDown') tr.dy -= step;
+    tr.dx = Math.max(-0.3, Math.min(0.3, Number(tr.dx.toFixed(3))));
+    tr.dy = Math.max(-0.3, Math.min(0.3, Number(tr.dy.toFixed(3))));
+    applyTuneTransform(tr);
+  });
   $('#tuneSaveBtn').addEventListener('click', saveTune);
   $('#tuneDeleteBtn').addEventListener('click', deleteTuneVariant);
   $('#tuneStrokesPanel').addEventListener('change', async (e) => {
@@ -1806,6 +2124,64 @@ function setTuneSliders(tr) {
   $('#tuneSx').value = tr.sx; $('#tuneSy').value = tr.sy;
   $('#tuneDx').value = tr.dx; $('#tuneDy').value = tr.dy; $('#tuneRot').value = tr.rot;
   updateTuneOutputs(tr);
+}
+function tuneLiveBounds(tr) {
+  const v = currentTuneVariant();
+  if (!v) return null;
+  const cs = variantContoursJS(v, tr);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, n = 0;
+  for (const c of cs) {
+    if (!c || !c.length) continue;
+    for (const pt of c) {
+      if (!Array.isArray(pt) || pt.length < 2) continue;
+      x0 = Math.min(x0, pt[0]); x1 = Math.max(x1, pt[0]);
+      y0 = Math.min(y0, pt[1]); y1 = Math.max(y1, pt[1]); n++;
+    }
+  }
+  if (!n || !isFinite(x0)) return null;
+  return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
+}
+function applyTuneTransform(tr) {
+  const out = {
+    sx: Math.max(0.5, Math.min(1.8, Number(tr.sx) || 1)),
+    sy: Math.max(0.5, Math.min(1.8, Number(tr.sy) || 1)),
+    dx: Math.max(-0.3, Math.min(0.3, Number(tr.dx) || 0)),
+    dy: Math.max(-0.3, Math.min(0.3, Number(tr.dy) || 0)),
+    rot: Math.max(-30, Math.min(30, Number(tr.rot) || 0)),
+  };
+  state.tune.transform = out;
+  setTuneSliders(out);
+  drawTuneCanvas();
+  return out;
+}
+function centerTuneGlyph() {
+  if (!currentTuneVariant()) { toast('先选择一个字形', ''); return; }
+  const tr = readTuneSliders();
+  const b = tuneLiveBounds(tr);
+  if (!b) { toast('这个字形没有可调整的轮廓', ''); return; }
+  tr.dx = Number((tr.dx + (0.5 - b.cx)).toFixed(3));
+  tr.dy = Number((tr.dy + (0.5 - b.cy)).toFixed(3));
+  const before = { dx: tr.dx, dy: tr.dy };
+  const out = applyTuneTransform(tr);
+  if (Math.abs(out.dx - before.dx) > 1e-6 || Math.abs(out.dy - before.dy) > 1e-6) toast('已尽量居中（位移已达 ±0.30 上限）', '', 1800);
+  else toast('已居中到字格中心', 'success', 1400);
+}
+function fitTuneGlyph() {
+  if (!currentTuneVariant()) { toast('先选择一个字形', ''); return; }
+  const tr = readTuneSliders();
+  const b = tuneLiveBounds(tr);
+  if (!b || b.w < 0.005 || b.h < 0.005) { toast('这个字形没有可调整的轮廓', ''); return; }
+  const target = 0.84;
+  const f = Math.min(target / b.w, target / b.h);
+  tr.sx = Math.max(0.5, Math.min(1.8, Number((tr.sx * f).toFixed(2))));
+  tr.sy = Math.max(0.5, Math.min(1.8, Number((tr.sy * f).toFixed(2))));
+  const b2 = tuneLiveBounds(tr);
+  if (b2) {
+    tr.dx = Number((tr.dx + (0.5 - b2.cx)).toFixed(3));
+    tr.dy = Number((tr.dy + (0.5 - b2.cy)).toFixed(3));
+  }
+  applyTuneTransform(tr);
+  toast('已等比适配到安全区并居中', 'success', 1600);
 }
 
 function allGlyphEntries() {
@@ -1943,13 +2319,15 @@ function drawTuneCanvas() {
   if (c.height !== S) c.height = S;
   const ctx = c.getContext('2d');
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  drawPaperGrid(ctx, S);
+  drawPaperGrid(ctx, S, state.write.grid || 'mi');
+  const hintEl = $('#tuneBBoxHint');
   const ch = state.tune.char;
   if (!ch || !state.project) {
     ctx.fillStyle = '#a69b8b';
     ctx.font = '26px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('选择左侧的字形开始微调', S / 2, S / 2);
+    if (hintEl) hintEl.textContent = '选中字形后可查看实时包围盒；在画布上按方向键可每次移动 0.005（Shift 为 0.01）。';
     return;
   }
   const v = currentTuneVariant();
@@ -1958,12 +2336,35 @@ function drawTuneCanvas() {
     ctx.font = '26px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('这个字还没有字形', S / 2, S / 2);
+    if (hintEl) hintEl.textContent = '这个字还没有字形。';
     return;
   }
   const stored = variantContoursJS(v, undefined);
   const live = variantContoursJS(v, state.tune.transform);
   fillContours(ctx, stored, 0, 0, S, 'rgba(196,69,44,.16)');
   fillContours(ctx, live, 0, 0, S, '#1c1a17');
+  const b = tuneLiveBounds(state.tune.transform);
+  if (b && hintEl) {
+    const f = (n) => Number(n).toFixed(2);
+    hintEl.textContent = `当前字形：宽 ${f(b.w)} · 高 ${f(b.h)} · 中心 (${f(b.cx)}, ${f(b.cy)}) · 范围 x ${f(b.x0)}–${f(b.x1)} / y ${f(b.y0)}–${f(b.y1)}。方向键微调位置（Shift ×2），橙色为保存位置。`;
+  }
+  if (b) {
+    const pad = S * 0.035;
+    const span = S - 2 * pad;
+    const bx0 = pad + b.x0 * span, bx1 = pad + b.x1 * span;
+    const by0 = S - pad - b.y1 * span, by1 = S - pad - b.y0 * span;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(45,106,93,.55)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 6]);
+    ctx.strokeRect(bx0, by0, Math.max(1, bx1 - bx0), Math.max(1, by1 - by0));
+    ctx.setLineDash([]);
+    // center crosshair
+    const cx = pad + b.cx * span, cy = S - pad - b.cy * span;
+    ctx.strokeStyle = 'rgba(45,106,93,.5)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(cx - 7, cy); ctx.lineTo(cx + 7, cy); ctx.moveTo(cx, cy - 7); ctx.lineTo(cx, cy + 7); ctx.stroke();
+    ctx.restore();
+  }
 }
 
 async function saveTune() {
@@ -2018,8 +2419,20 @@ function openTune(ch, vid) {
 
 /* ================================ EXPORT ================================= */
 function bindExportEvents() {
-  $('#exportCharset').addEventListener('change', updateExportCharsetUI);
+  $('#exportCharset').addEventListener('change', () => { updateExportCharsetUI(); scheduleCoverageRefresh(20); });
   $('#exportVariants').addEventListener('input', (e) => { $('#exportVariantsVal').textContent = e.target.value; });
+  const expAiBtn = $('#exportReadinessAiBtn');
+  if (expAiBtn) expAiBtn.addEventListener('click', () => {
+    const id = $('#exportCharset').value;
+    if (id === 'custom') return;
+    const scope = $('#aiScope'), cs = $('#aiCharset');
+    if (scope) scope.value = 'charset';
+    if (cs && Array.from(cs.options).some((o) => o.value === id)) cs.value = id;
+    updateAiScopeUI();
+    updateAiCharsetHint();
+    setTab('ai');
+    const run = $('#aiRunBtn'); if (run) run.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  });
   $('#buildBtn').addEventListener('click', buildFont);
   $('#exportPreviewText').addEventListener('input', (e) => {
     $('#exportPreview').textContent = e.target.value || ' ';
@@ -2159,6 +2572,14 @@ function setTab(tab, silent = false) {
   state.tab = tab;
   $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${tab}`));
+  const meta = TAB_META[tab];
+  if (meta) {
+    const st = $('#topbarStep'), tt = $('#topbarTitle');
+    if (st) st.textContent = `STEP ${meta[0]} / 06`;
+    if (tt) tt.textContent = meta[1];
+  }
+  const msb = $('#mobileSaveBtn'); if (msb) msb.classList.toggle('on', tab === 'write');
+  const qe = $('#quickExportBtn'); if (qe) qe.classList.toggle('hidden', tab === 'export');
   if (!silent && window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'smooth' });
   if (tab === 'write') {
     requestAnimationFrame(() => { resizeWriteCanvas(); drawWriteCanvas(); });
@@ -2170,6 +2591,9 @@ function setTab(tab, silent = false) {
     renderComponentLib();
   } else if (tab === 'ai') {
     renderAiStatus();
+  } else if (tab === 'export') {
+    renderExportReadiness();
+    scheduleCoverageRefresh(30);
   }
 }
 

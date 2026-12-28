@@ -31,9 +31,9 @@ def patch_android() -> None:
     pkg = MOBILE / "package.json"
     if gradle.exists() and pkg.exists():
         import json
-        ver = json.loads(pkg.read_text(encoding="utf-8")).get("version", "0.5.0")
+        ver = json.loads(pkg.read_text(encoding="utf-8")).get("version", "0.6.0")
         parts = [int(x) for x in ver.split(".")[:3] if x.isdigit()]
-        code = parts[0] * 10000 + (parts[1] if len(parts) > 1 else 0) * 100 + (parts[2] if len(parts) > 2 else 0)
+        code = parts[0] * 100 + (parts[1] if len(parts) > 1 else 0)
         g = gradle.read_text(encoding="utf-8")
         g2 = re.sub(r"versionCode \d+", f"versionCode {code}", g, count=1)
         g2 = re.sub(r'versionName "[^"]*"', f'versionName "{ver}"', g2, count=1)

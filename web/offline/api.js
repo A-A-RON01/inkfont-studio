@@ -12,7 +12,7 @@
   const VALID_POS = ['default', 'left', 'right', 'top', 'bottom', 'middle', 'inside', 'enclosing', 'overlay'];
   const state = {
     ready: false, loading: null, ids: null, mem: new Map(), db: null, dbFailed: false,
-    uploads: new Map(), fontUrls: [], base: null, version: '0.5.0',
+    uploads: new Map(), fontUrls: [], base: null, version: '0.6.0',
   };
 
   function nowSec() { return Date.now() / 1000; }
@@ -181,7 +181,7 @@
   function defaultSettings() {
     return {
       family: 'InkFont', style: 'Regular', upm: 1000, synth_enabled: true,
-      fallback_enabled: true, style_fill_enabled: true, fallback_font: null, variants_per_char: 3,
+      fallback_enabled: true, style_fill_enabled: true, fallback_font: null, variants_per_char: 3, style_threshold: 0.5,
     };
   }
   function newProject(name) {
@@ -371,7 +371,8 @@
       let contours = null, neuralUsed = false;
       if (neuralReady && styleRefs.length) {
         try {
-          contours = await Style.neuralStyleTransferGlyph(ch, styleRefs);
+          const styleThreshold = Math.max(0.35, Math.min(0.65, Number((p.settings || {}).style_threshold ?? 0.5) || 0.5));
+          contours = await Style.neuralStyleTransferGlyph(ch, styleRefs, 256, styleThreshold);
           neuralUsed = !!(contours && contours.length);
         } catch (e) { contours = null; neuralUsed = false; }
       }
@@ -585,6 +586,7 @@
           for (const [k, v] of Object.entries(json.settings)) {
             if (['family', 'style', 'fallback_font'].includes(k)) { if (typeof v === 'string') p.settings[k] = v; }
             else if (['upm', 'variants_per_char'].includes(k)) { const n = parseInt(v, 10); if (Number.isFinite(n)) p.settings[k] = n; }
+            else if (k === 'style_threshold') { const n = Number(v); if (Number.isFinite(n)) p.settings[k] = Math.max(0.35, Math.min(0.65, n)); }
             else if (['synth_enabled', 'fallback_enabled', 'style_fill_enabled'].includes(k)) p.settings[k] = !!v;
           }
         }

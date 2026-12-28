@@ -169,6 +169,11 @@ def project_update(pid: str, body: dict):
                     s[k] = int(v)
                 except Exception:
                     pass
+            elif k == "style_threshold":
+                try:
+                    s[k] = max(0.35, min(0.65, float(v)))
+                except Exception:
+                    pass
             elif k in ("synth_enabled", "fallback_enabled", "style_fill_enabled"):
                 s[k] = bool(v)
     storage.save_project(p)
