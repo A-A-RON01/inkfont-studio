@@ -68,21 +68,28 @@ def status() -> dict:
         local_ok = bool(get_fallback(find_fallback_font()).available)
     except Exception:
         local_ok = False
+    try:
+        from .stylefill import neural_model_info
+        neural = neural_model_info()
+    except Exception:
+        neural = {"available": False}
     if ext:
-        hint = "外部模型端点已配置：" + cfg["base_url"] + "；本地风格引擎也可离线使用。"
+        hint = "外部模型端点已配置：" + cfg["base_url"] + "；内置神经网络风格迁移也可离线使用。"
     elif local_ok:
-        hint = "本地 AI 风格引擎已就绪（无需密钥/联网）；配置 INKFONT_AI_BASE_URL 后可切换外部模型端点。"
+        hint = "内置神经网络风格迁移（ONNX）已就绪（无需密钥/联网）；配置 INKFONT_AI_BASE_URL 后可切换外部模型端点。"
     else:
         hint = "未找到可用的基础字体，本地风格引擎不可用；请设置 INKFONT_FALLBACK_FONT。"
     return {
         "enabled": bool(ext or local_ok),
         "external_enabled": ext,
         "local_available": local_ok,
+        "engine": "neural_style",
+        "neural": neural,
         "local": {
             "available": local_ok,
-            "name": "本地 AI 风格引擎（风格迁移）",
-            "hint": "内置离线引擎：从你的手写字学习倾斜、笔宽、宽高比与手写质感，再迁移到任意字符；"
-                    "手写/部件合成的字优先，不会覆盖手写字形。",
+            "name": "神经网络风格迁移（少样本条件 U-Net，ONNX）",
+            "hint": "内置离线神经网络：以至多 4 个手写字为风格参考，把任意字骨架迁移成你的笔迹；"
+                    "无手写样本时回退参数化风格；手写/部件合成的字优先，不会覆盖手写字形。",
         },
         "external": {
             "enabled": ext,
@@ -135,7 +142,7 @@ def _complete_local(project: dict, chars: list[str], overrides: dict | None = No
     failed = stats.get("failed", [])
     return {
         "ok": True,
-        "engine": "local_style",
+        "engine": stats.get("engine", "local_style"),
         "completed": ok_chars,
         "count": len(ok_chars),
         "failed": failed,
@@ -143,6 +150,10 @@ def _complete_local(project: dict, chars: list[str], overrides: dict | None = No
         "skipped_hand": stats.get("skipped_hand", 0),
         "component_count": stats.get("component", 0),
         "local_style_count": stats.get("local_style", 0),
+        "neural_style_count": stats.get("neural_style", 0),
+        "heuristic_style_count": stats.get("heuristic_style", 0),
+        "style_refs": stats.get("style_refs", 0),
+        "neural_ready": stats.get("neural_ready", False),
         "skipped_auto": stats.get("skipped_auto", 0),
         "truncated": stats.get("truncated", 0),
         "style": stats.get("style"),

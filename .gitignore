@@ -31,3 +31,7 @@ mobile/node_modules/
 mobile/www/
 mobile/android/
 mobile/ios/
+
+# Neural training assets & checkpoints
+neural/fonts/
+neural/*.pt

@@ -1,0 +1,12 @@
+{
+  "epoch": 12,
+  "val_iou": 0.3694986121522056,
+  "base": 20,
+  "resolution": 96,
+  "input_channels": 5,
+  "references": 4,
+  "params": 253721,
+  "opset": 17,
+  "max_abs_diff": 2.980232238769531e-07,
+  "size_bytes": 1053930
+}

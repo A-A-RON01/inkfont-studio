@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import math
 import statistics
+import sys
 import threading
 from functools import lru_cache
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -167,7 +169,8 @@ def analyze_style(project: dict, limit: int = 80) -> dict:
         f"已从 {n} 个手写字形学习风格：倾斜 {params['slant']:+.2f} · 笔宽 {params['thickness']:.3f} · "
         f"宽高比 {params['aspect']:.2f} · 手写质感 {params['roughness']:.2f}"
     )
-    return {"ready": True, "sample_count": n, "params": params, "summary": summary}
+    return {"ready": True, "sample_count": n, "params": params, "summary": summary,
+            "style_refs": len(collect_style_refs(project)), "neural": neural_model_info()}
 
 
 def _render_base_mask(fb, ch: str, size: int = _RENDER_SIZE):
@@ -242,12 +245,20 @@ def _render_styled_mask(fb, ch: str, params: dict, size: int = _RENDER_SIZE):
 
 
 def style_transfer_glyph(project: dict, ch: str, fallback=None, params: dict | None = None,
-                         size: int = _RENDER_SIZE):
-    """Generate vector contours for ``ch`` in the user's learned style."""
+                         size: int = _RENDER_SIZE, allow_neural: bool = True, refs=None):
+    """Generate vector contours for ``ch`` in the user's learned style.
+
+    Prefers the few-shot neural U-Net when handwritten references exist and the
+    ONNX model is bundled; otherwise falls back to the parametric SDF style.
+    """
     if not ch:
         return None
+    fb = fallback or get_fallback((project.get("settings") or {}).get("fallback_font"))
+    if allow_neural:
+        contours = neural_style_glyph(project, ch, fb, refs=refs)
+        if contours:
+            return contours
     with _RENDER_LOCK:
-        fb = fallback or get_fallback((project.get("settings") or {}).get("fallback_font"))
         if params is None:
             params = analyze_style(project).get("params")
         mask = _render_styled_mask(fb, ch[0], params or DEFAULT_PARAMS, size=size)
@@ -259,6 +270,184 @@ def style_transfer_glyph(project: dict, ch: str, fallback=None, params: dict | N
         except Exception:
             contours = None
         return contours or None
+
+
+# ---------------------------------------------------------------------------
+# Few-shot neural style transfer (ONNX, shared with the offline web/APK engine)
+# ---------------------------------------------------------------------------
+_NEURAL_LOCK = threading.Lock()
+_NEURAL_STATE = {"checked": False, "session": None, "name": None}
+_NEURAL_SIZE = 96
+_NEURAL_MARGIN = 8
+_NEURAL_REFS = 4
+_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _neural_asset() -> Path:
+    candidates = [_ROOT / "web" / "offline" / "models" / "style_transfer.onnx"]
+    try:
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(Path(meipass) / "web" / "offline" / "models" / "style_transfer.onnx")
+    except Exception:
+        pass
+    for c in candidates:
+        if c.exists():
+            return c
+    return candidates[0]
+
+
+def _neural_model():
+    """Lazily load the bundled ONNX few-shot style-transfer U-Net."""
+    if _NEURAL_STATE["checked"]:
+        return _NEURAL_STATE["session"]
+    with _NEURAL_LOCK:
+        if not _NEURAL_STATE["checked"]:
+            try:
+                import onnxruntime as ort
+                path = _neural_asset()
+                if not path.exists():
+                    raise FileNotFoundError(str(path))
+                sess = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+                _NEURAL_STATE["session"] = sess
+                _NEURAL_STATE["name"] = sess.get_inputs()[0].name
+            except Exception:
+                _NEURAL_STATE["session"] = None
+            _NEURAL_STATE["checked"] = True
+    return _NEURAL_STATE["session"]
+
+
+def neural_model_info() -> dict:
+    ok = _neural_model() is not None
+    return {
+        "available": ok,
+        "engine": "神经网络风格迁移 (ONNX 少样本条件 U-Net)",
+        "model": "web/offline/models/style_transfer.onnx" if ok else None,
+        "resolution": _NEURAL_SIZE,
+        "references": _NEURAL_REFS,
+    }
+
+
+def _fit_mask96(crop01: np.ndarray) -> np.ndarray | None:
+    """Tight-fit a 0..1 ink crop into the 96×96 (80 px content, 8 px margin) layout."""
+    h, w = crop01.shape[:2]
+    if h < 2 or w < 2:
+        return None
+    side = _NEURAL_SIZE - _NEURAL_MARGIN * 2
+    scale = min(side / w, side / h)
+    nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+    res = cv2.resize(crop01.astype(np.float32), (nw, nh), interpolation=cv2.INTER_LINEAR)
+    res = np.clip(res, 0.0, 1.0)
+    out = np.zeros((_NEURAL_SIZE, _NEURAL_SIZE), dtype=np.float32)
+    ox, oy = (_NEURAL_SIZE - nw) // 2, (_NEURAL_SIZE - nh) // 2
+    out[oy:oy + nh, ox:ox + nw] = res
+    return out
+
+
+def _contours_to_mask96(contours) -> np.ndarray | None:
+    raw = _mask_from_contours(contours, size=192)
+    if raw is None:
+        return None
+    ys, xs = np.where(raw > 0)
+    if xs.size < 12:
+        return None
+    crop = (raw[ys.min():ys.max() + 1, xs.min():xs.max() + 1] > 0).astype(np.float32)
+    return _fit_mask96(crop)
+
+
+def collect_style_refs(project: dict, max_refs: int = _NEURAL_REFS) -> list[np.ndarray]:
+    """Collect up to 4 genuine handwritten reference glyph masks (96×96 float ink)."""
+    found = []
+    order = 0
+    for ch, g in (project.get("glyphs") or {}).items():
+        if not isinstance(g, dict):
+            continue
+        picked = None
+        for v in g.get("variants", []) or []:
+            if not isinstance(v, dict) or v.get("auto"):
+                continue
+            if v.get("source") in ("system", "component", "hybrid", "style", "fallback"):
+                continue
+            c = variant_contours(v)
+            if not c:
+                continue
+            picked = _contours_to_mask96(c)
+            if picked is not None:
+                break
+        if picked is not None:
+            cp = ord(ch[0]) if ch else 0
+            found.append({"char": ch, "mask": picked, "cjk": cp >= 0x2E80, "order": order})
+        order += 1
+    # Prefer CJK references (training distribution is primarily CJK), keep insertion order.
+    found.sort(key=lambda r: (0 if r["cjk"] else 1, r["order"]))
+    return [r["mask"] for r in found[:max_refs]]
+
+
+def _content_mask96(fb, ch: str) -> np.ndarray | None:
+    """Render a base glyph tight-fitted into 96×96 exactly like training did."""
+    if not fb or not getattr(fb, "available", False) or not fb.path or not fb.has_char(ch):
+        return None
+    try:
+        font = _pil_font(fb.path, int(getattr(fb, "face_index", 0) or 0), 168)
+        bb = font.getbbox(ch)
+        if not bb or bb[2] <= bb[0] or bb[3] <= bb[1]:
+            return None
+        w, h = bb[2] - bb[0], bb[3] - bb[1]
+        pad = 12
+        canvas = Image.new("L", (w + pad * 2, h + pad * 2), 255)
+        ImageDraw.Draw(canvas).text((pad - bb[0], pad - bb[1]), ch, font=font, fill=0)
+        arr = np.asarray(canvas, dtype=np.uint8)
+        ys, xs = np.where(arr < 245)
+        if xs.size < 6:
+            return None
+        crop = 1.0 - arr[ys.min():ys.max() + 1, xs.min():xs.max() + 1].astype(np.float32) / 255.0
+        return _fit_mask96(np.clip(crop, 0.0, 1.0))
+    except Exception:
+        return None
+
+
+def neural_style_glyph(project: dict, ch: str, fallback=None, refs: list[np.ndarray] | None = None):
+    """Run the neural style-transfer U-Net and trace its output into contours."""
+    if not ch:
+        return None
+    sess = _neural_model()
+    if sess is None:
+        return None
+    fb = fallback or get_fallback((project.get("settings") or {}).get("fallback_font"))
+    try:
+        if refs is None:
+            refs = collect_style_refs(project)
+        if not refs:
+            return None
+        content = _content_mask96(fb, ch[0])
+        if content is None:
+            return None
+        refs_use = refs
+        if len(refs_use) > _NEURAL_REFS:
+            start = sum(ord(c) for c in ch[:1]) % len(refs_use)
+            refs_use = [refs_use[(start + k) % len(refs_use)] for k in range(_NEURAL_REFS)]
+        x = np.stack([content] + [refs_use[k % len(refs_use)] for k in range(_NEURAL_REFS)], axis=0)[None].astype(np.float32)
+        with _NEURAL_LOCK:
+            pred = sess.run(None, {_NEURAL_STATE["name"]: x})[0][0, 0]
+        pred = np.clip(pred.astype(np.float32), 0.0, 1.0)
+        frac = float((pred >= 0.6).mean())
+        if frac < 0.012 or frac > 0.62:
+            return None
+        T = 256
+        up = cv2.resize(pred, (T, T), interpolation=cv2.INTER_LINEAR)
+        up = cv2.GaussianBlur(up, (0, 0), 0.85)
+        mask = ((up >= 0.6).astype(np.uint8)) * 255
+        frac2 = float((mask > 0).mean())
+        if frac2 < 0.012 or frac2 > 0.62:
+            return None
+        gray = 255 - mask
+        try:
+            contours = trace_tile(gray, pad=0.05)
+        except Exception:
+            contours = None
+        return contours or None
+    except Exception:
+        return None
 
 
 def _has_manual(project: dict, ch: str) -> bool:
@@ -297,6 +486,11 @@ def style_complete(project: dict, chars: list[str], *, use_ids: bool = True, lim
     fb = fallback or get_fallback((project.get("settings") or {}).get("fallback_font"))
     style_info = analyze_style(project)
     params = clean_params({**style_info["params"], **(overrides or {})})
+    try:
+        style_refs = collect_style_refs(project)
+    except Exception:
+        style_refs = []
+    neural_ready = bool(style_refs) and _neural_model() is not None
     chars_all = [c for c in dict.fromkeys(chars) if isinstance(c, str) and len(c) == 1 and not c.isspace()]
     skipped_hand = 0
     skipped_auto = 0
@@ -316,6 +510,11 @@ def style_complete(project: dict, chars: list[str], *, use_ids: bool = True, lim
         "completed_chars": [],
         "component": 0,
         "local_style": 0,
+        "neural_style": 0,
+        "heuristic_style": 0,
+        "style_refs": len(style_refs),
+        "neural_ready": neural_ready,
+        "engine": "neural_style" if neural_ready else "local_style",
         "skipped_hand": skipped_hand,
         "skipped_auto": skipped_auto,
         "failed": [],
@@ -343,14 +542,22 @@ def style_complete(project: dict, chars: list[str], *, use_ids: bool = True, lim
                 done = True
         if done:
             continue
-        contours = style_transfer_glyph(project, ch, fb, params)
+        contours = None
+        neural_used = False
+        if neural_ready:
+            contours = neural_style_glyph(project, ch, fb, refs=style_refs)
+            neural_used = bool(contours)
+        if not contours:
+            contours = style_transfer_glyph(project, ch, fb, params, allow_neural=False)
         if contours:
             _drop_auto_variants(project, ch)
             storage.add_variant(project, ch, {
                 "source": "style", "contours": contours, "auto": True,
-                "note": "local AI style completion", "engine": "local_style",
+                "note": "neural few-shot style transfer (U-Net)" if neural_used else "local parametric style fallback",
+                "engine": "neural_style" if neural_used else "local_style",
             })
             stats["local_style"] += 1
+            stats["neural_style" if neural_used else "heuristic_style"] += 1
             stats["completed"] += 1
             stats["completed_chars"].append(ch)
         else:

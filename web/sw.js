@@ -4,7 +4,7 @@
  *   (JS modules, full IDS table, ONNX OCR model, ORT WASM runtime) are
  *   precached so the app keeps working with the network completely off.
  */
-const CACHE = 'inkfont-shell-v4';
+const CACHE = 'inkfont-shell-v6';
 const ASSETS = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icons/favicon.png', './icons/icon-192.png', './icons/icon-512.png',
@@ -13,7 +13,7 @@ const ASSETS = [
   './offline/style.js', './offline/font.js', './offline/ocr.js', './offline/api.js',
   './offline/ids.tsv', './offline/ids_sample.tsv',
   './offline/THIRD_PARTY_NOTICES.md', './offline/IDS_NOTICE.md',
-  './offline/ocr/keys.txt', './offline/ocr/rec.onnx',
+  './offline/ocr/keys.txt', './offline/ocr/rec.onnx', './offline/models/style_transfer.onnx',
   './offline/ocr/vendor/ort.wasm.min.js', './offline/ocr/vendor/ort-wasm-simd-threaded.wasm',
   './offline/ocr/vendor/ort-wasm-simd-threaded.mjs',
 ];

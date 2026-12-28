@@ -240,6 +240,256 @@
     } catch (e) { return null; }
   }
 
+  /* ------------------- neural few-shot style transfer (ONNX) ---------------- */
+  /* A small conditional U-Net trained with open-licensed fonts (see neural/):
+   * input  [1, 5, 96, 96] = system-font content glyph + 4 user handwriting
+   *                         reference glyphs (tight-fit ink masks)
+   * output [1, 1, 96, 96] = target glyph ink probability in the user's style
+   * It runs fully offline in the WebView/PWA through onnxruntime-web WASM.
+   */
+  const NSIZE = 96, NMARGIN = 8, NREF = 4;
+  const NEURAL_ENGINE = 'neural_style';
+  let neuralLoading = null, neuralSession = null, neuralNames = null;
+  let glyphCanvas = null, gctx = null, fitCanvas = null, fctx = null;
+
+  function neuralBaseUrl() {
+    let base = 'offline/';
+    try {
+      const hit = Array.from(document.querySelectorAll('script[src]')).find((s) => /offline\/(style\.js|api\.js|ocr\.js)/.test(s.src));
+      base = new URL(hit ? '../offline/' : 'offline/', hit ? hit.src : document.baseURI).href;
+    } catch (e) { base = 'offline/'; }
+    if (!base.endsWith('/')) base += '/';
+    return base;
+  }
+
+  async function ensureOrt(B) {
+    if (typeof root.ort === 'undefined') {
+      if (!root.__inkOrtPromise) {
+        root.__inkOrtPromise = new Promise((resolve, reject) => {
+          const sc = document.createElement('script');
+          sc.src = B + 'ocr/vendor/ort.wasm.min.js';
+          sc.async = true;
+          sc.onload = () => resolve();
+          sc.onerror = () => { root.__inkOrtPromise = null; reject(new Error('无法加载离线神经网络运行时')); };
+          document.head.appendChild(sc);
+        });
+      }
+      await root.__inkOrtPromise;
+    }
+    const ort = root.ort;
+    if (!ort) throw new Error('离线神经网络运行时未初始化');
+    try {
+      ort.env.wasm.wasmPaths = B + 'ocr/vendor/';
+      ort.env.wasm.numThreads = 1;
+      ort.env.wasm.simd = true;
+      if (ort.env.logLevel != null) ort.env.logLevel = 'error';
+    } catch (e) { /* older builds */ }
+    return ort;
+  }
+
+  /* Load the bundled style-transfer ONNX model once (shares ORT WASM with OCR). */
+  function ensureModel(onStatus) {
+    if (neuralSession) return Promise.resolve(neuralNames);
+    if (neuralLoading) return neuralLoading;
+    neuralLoading = (async () => {
+      const B = neuralBaseUrl();
+      const status = (t) => { if (typeof onStatus === 'function') { try { onStatus(t); } catch (e) {} } };
+      status('正在加载离线神经网络风格迁移模型…');
+      const ort = await ensureOrt(B);
+      const resp = await fetch(B + 'models/style_transfer.onnx');
+      if (!resp.ok) throw new Error('风格迁移模型缺失：' + resp.status);
+      const buf = await resp.arrayBuffer();
+      if (typeof navigator !== 'undefined' && navigator.storage && navigator.storage.persist) { try { navigator.storage.persist(); } catch (e) {} }
+      const sess = await ort.InferenceSession.create(buf, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+      neuralSession = sess;
+      neuralNames = { inputName: sess.inputNames[0], outputName: sess.outputNames[0] };
+      return neuralNames;
+    })().catch((e) => { neuralLoading = null; throw e; });
+    return neuralLoading;
+  }
+
+  function neuralInfo() {
+    return {
+      available: true,
+      loaded: !!neuralSession,
+      engine: '神经网络风格迁移 (ONNX 少样本条件 U-Net)',
+      model: 'models/style_transfer.onnx',
+      references: NREF,
+      resolution: NSIZE,
+    };
+  }
+
+  /* Fit a tight cropped ink mask (values 0..1) into the 96×96 training layout. */
+  function fitMask96(crop, cw, ch) {
+    if (!cw || !ch) return null;
+    const side = NSIZE - NMARGIN * 2;
+    const scale = Math.min(side / cw, side / ch);
+    const nw = Math.max(1, Math.round(cw * scale)), nh = Math.max(1, Math.round(ch * scale));
+    const res = G.resizeBilinear(crop, cw, ch, nw, nh);
+    const out = new Float32Array(NSIZE * NSIZE);
+    const ox = Math.floor((NSIZE - nw) / 2), oy = Math.floor((NSIZE - nh) / 2);
+    for (let y = 0; y < nh; y++) {
+      for (let x = 0; x < nw; x++) {
+        const v = res[y * nw + x];
+        out[(y + oy) * NSIZE + (x + ox)] = v < 0 ? 0 : (v > 1 ? 1 : v);
+      }
+    }
+    return out;
+  }
+
+  /* Rasterise hand-drawn contour variants into a tight 96×96 ink mask. */
+  function contoursToMask96(contours) {
+    if (!contours || !contours.length) return null;
+    const S = 192;
+    let raw;
+    try { raw = G.rasterizeContours(contours, S); } catch (e) { return null; }
+    let x0 = S, y0 = S, x1 = -1, y1 = -1, ink = 0;
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        if (raw[y * S + x]) {
+          ink++;
+          if (x < x0) x0 = x; if (x > x1) x1 = x;
+          if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+      }
+    }
+    if (ink < 12 || x1 < x0 || y1 < y0) return null;
+    const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+    const crop = new Float32Array(cw * ch);
+    for (let y = 0; y < ch; y++) {
+      for (let x = 0; x < cw; x++) crop[y * cw + x] = raw[(y + y0) * S + (x + x0)] ? 1 : 0;
+    }
+    return fitMask96(crop, cw, ch);
+  }
+
+  /* Collect up to 4 genuine handwritten reference glyphs from the project. */
+  function collectStyleRefs(project, maxRefs) {
+    maxRefs = maxRefs || NREF;
+    const found = [];
+    let idx = 0;
+    for (const [ch, g] of Object.entries((project && project.glyphs) || {})) {
+      if (!g || !Array.isArray(g.variants)) { idx++; continue; }
+      let picked = null;
+      for (const v of g.variants) {
+        if (!v || v.auto) continue;
+        if (['system', 'component', 'hybrid', 'style', 'fallback'].includes(v.source)) continue;
+        const contours = G.variantContours(v);
+        if (!contours || !contours.length) continue;
+        const mask = contoursToMask96(contours);
+        if (mask) { picked = mask; break; }
+      }
+      if (picked) {
+        const cp = (ch || '').codePointAt(0) || 0;
+        found.push({ char: ch, mask: picked, cjk: cp >= 0x2E80, order: idx });
+      }
+      idx++;
+    }
+    // Prefer CJK references (the model's training distribution is ~92% CJK),
+    // then keep the user's insertion order so the same project yields the same style.
+    found.sort((a, b) => (a.cjk === b.cjk ? a.order - b.order : (a.cjk ? -1 : 1)));
+    return found.slice(0, maxRefs);
+  }
+
+  /* Render the content glyph tightly-fitted exactly like the training rasteriser. */
+  function contentMask96(ch) {
+    if (typeof document === 'undefined') return null;
+    try {
+      if (!glyphCanvas) {
+        glyphCanvas = document.createElement('canvas'); glyphCanvas.width = 280; glyphCanvas.height = 280;
+        gctx = glyphCanvas.getContext('2d', { willReadFrequently: true });
+        fitCanvas = document.createElement('canvas'); fitCanvas.width = NSIZE; fitCanvas.height = NSIZE;
+        fctx = fitCanvas.getContext('2d', { willReadFrequently: true });
+      }
+      const px = 168;
+      gctx.setTransform(1, 0, 0, 1, 0, 0);
+      gctx.fillStyle = '#ffffff'; gctx.fillRect(0, 0, 280, 280);
+      gctx.fillStyle = '#000000';
+      gctx.textBaseline = 'alphabetic'; gctx.textAlign = 'left';
+      gctx.font = `${px}px ${FONT_STACKS[0]}, serif`;
+      let advance = 0;
+      try { advance = gctx.measureText(ch).width || 0; } catch (e) {}
+      if (ch !== ' ' && advance > 0 && advance < px * 0.15) return null;
+      gctx.fillText(ch, 30, 214);
+      const data = gctx.getImageData(0, 0, 280, 280).data;
+      let x0 = 280, y0 = 280, x1 = -1, y1 = -1, ink = 0;
+      for (let y = 0; y < 280; y++) {
+        for (let x = 0; x < 280; x++) {
+          if (data[(y * 280 + x) * 4] < 200) {
+            ink++;
+            if (x < x0) x0 = x; if (x > x1) x1 = x;
+            if (y < y0) y0 = y; if (y > y1) y1 = y;
+          }
+        }
+      }
+      if (ink < 6 || x1 < x0 || y1 < y0) return null;
+      const cw = x1 - x0 + 1, chh = y1 - y0 + 1;
+      const side = NSIZE - NMARGIN * 2;
+      const scale = Math.min(side / cw, side / chh);
+      const nw = Math.max(1, Math.round(cw * scale)), nh = Math.max(1, Math.round(chh * scale));
+      fctx.setTransform(1, 0, 0, 1, 0, 0);
+      fctx.fillStyle = '#ffffff'; fctx.fillRect(0, 0, NSIZE, NSIZE);
+      fctx.imageSmoothingEnabled = true; fctx.imageSmoothingQuality = 'high';
+      fctx.drawImage(glyphCanvas, x0, y0, cw, chh, Math.floor((NSIZE - nw) / 2), Math.floor((NSIZE - nh) / 2), nw, nh);
+      const fd = fctx.getImageData(0, 0, NSIZE, NSIZE).data;
+      const out = new Float32Array(NSIZE * NSIZE);
+      for (let i = 0, p = 0; i < out.length; i++, p += 4) out[i] = 1 - fd[p] / 255;
+      return out;
+    } catch (e) { return null; }
+  }
+
+  function modelInputTensor(ort, content, refs) {
+    const C = NSIZE * NSIZE;
+    const input = new Float32Array(5 * C);
+    input.set(content, 0);
+    for (let k = 0; k < NREF; k++) input.set(refs[k % refs.length], (k + 1) * C);
+    return new ort.Tensor('float32', input, [1, 5, NSIZE, NSIZE]);
+  }
+
+  /* Async neural style transfer: returns vector contours, or null to fall back. */
+  async function neuralStyleTransferGlyph(ch, refs, size) {
+    if (!ch || typeof document === 'undefined') return null;
+    let models = (refs || []).map((r) => (r && r.mask ? r.mask : r)).filter((m) => m && m.length === NSIZE * NSIZE);
+    if (!models.length) return null;
+    const names = await ensureModel();
+    const content = contentMask96(ch[0]);
+    if (!content) return null;
+    // If more than 4 refs exist, vary which 4 are used per character so a
+    // multi-variant project can show slight natural variety; else repeat refs.
+    if (models.length > NREF) {
+      const start = hashString(ch) % models.length;
+      models = Array.from({ length: NREF }, (_, k) => models[(start + k) % models.length]);
+    }
+    const ort = root.ort;
+    const feeds = {};
+    feeds[names.inputName] = modelInputTensor(ort, content, models);
+    const results = await neuralSession.run(feeds);
+    const out = results[names.outputName] || results[Object.keys(results)[0]];
+    const C = NSIZE * NSIZE;
+    if (!out || !out.data || out.data.length < C) return null;
+    const probs = new Float32Array(C);
+    let inkProb = 0;
+    for (let i = 0; i < C; i++) {
+      const v = out.data[i];
+      probs[i] = v < 0 ? 0 : (v > 1 ? 1 : v);
+      if (probs[i] >= 0.6) inkProb++;
+    }
+    const frac = inkProb / C;
+    if (frac < 0.012 || frac > 0.62) return null; // reject collapsed predictions
+    // Upsample the 96×96 probability map, smooth pixel stairs, threshold, trace.
+    const T = Math.max(192, Math.min(320, size || 256));
+    let up = G.resizeBilinear(probs, NSIZE, NSIZE, T, T);
+    up = G.blurGray(up, T, T, 0.85);
+    const gray = new Float32Array(T * T);
+    let ink = 0;
+    for (let i = 0; i < gray.length; i++) {
+      if (up[i] >= 0.6) { gray[i] = 0; ink++; } else gray[i] = 255;
+    }
+    if (ink / (T * T) < 0.012 || ink / (T * T) > 0.62) return null;
+    let contours = [];
+    try { contours = G.traceTileGray(gray, T, T, 0.05); } catch (e) { contours = []; }
+    return contours && contours.length ? contours : null;
+  }
+
   /* Port of stylefill.analyze_style. */
   function analyzeStyle(project, limit) {
     limit = limit || 80;
@@ -331,6 +581,7 @@
   const api = {
     DEFAULT_PARAMS, PARAM_RANGES, RENDER_SIZE, cleanParams, renderBaseMask,
     baseMask, styledMask, styleTransferGlyph, fallbackRawContours, analyzeStyle,
+    ensureModel, neuralInfo, collectStyleRefs, neuralStyleTransferGlyph, NEURAL_ENGINE,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.InkStyle = api;

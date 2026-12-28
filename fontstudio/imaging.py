@@ -22,24 +22,59 @@ def decode_image(data: bytes):
     return img
 
 
-_RAPID_LOCK = threading.Lock()
-_RAPID_STATE = {"checked": False, "engine": None, "error": None}
+_OCR_LOCK = threading.Lock()
+_OCR_STATE = {"checked": False, "session": None, "keys": None, "input": None, "output": None, "error": None}
+_ROOT = Path(__file__).resolve().parent.parent
 
 
-def _rapid_engine():
-    """Lazily construct the bundled RapidOCR (PP-OCRv4) engine."""
-    if _RAPID_STATE["checked"]:
-        return _RAPID_STATE["engine"]
-    with _RAPID_LOCK:
-        if not _RAPID_STATE["checked"]:
+def _ocr_asset_paths() -> tuple[Path, Path]:
+    candidates = [_ROOT / "web" / "offline" / "ocr"]
+    try:
+        import sys
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(Path(meipass) / "web" / "offline" / "ocr")
+    except Exception:
+        pass
+    for d in candidates:
+        if (d / "rec.onnx").exists() and (d / "keys.txt").exists():
+            return d / "rec.onnx", d / "keys.txt"
+    return candidates[0] / "rec.onnx", candidates[0] / "keys.txt"
+
+
+def _ocr_model():
+    """Lazily load the bundled offline PP-OCRv6 recognition ONNX model.
+
+    The same rec.onnx / keys.txt shipped for the browser WASM engine are used
+    here via onnxruntime (CPU), so backend and offline mode recognise with the
+    identical handwriting-enhanced model.  Returns the state dict or None.
+    """
+    if _OCR_STATE["checked"]:
+        return _OCR_STATE if _OCR_STATE["session"] is not None else None
+    with _OCR_LOCK:
+        if not _OCR_STATE["checked"]:
             try:
-                from rapidocr_onnxruntime import RapidOCR
-                _RAPID_STATE["engine"] = RapidOCR()
-            except Exception as e:  # missing package / model
-                _RAPID_STATE["engine"] = None
-                _RAPID_STATE["error"] = str(e)
-            _RAPID_STATE["checked"] = True
-    return _RAPID_STATE["engine"]
+                import onnxruntime as ort
+                model_path, keys_path = _ocr_asset_paths()
+                if not model_path.exists():
+                    raise FileNotFoundError(str(model_path))
+                sess = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+                md = sess.get_modelmeta().custom_metadata_map or {}
+                if md.get("character"):
+                    chars = md["character"].split("\n")
+                else:
+                    chars = keys_path.read_text(encoding="utf-8").split("\n")
+                _OCR_STATE.update({
+                    "session": sess,
+                    "keys": [""] + chars + [" "],
+                    "input": sess.get_inputs()[0].name,
+                    "output": sess.get_outputs()[0].name,
+                })
+            except Exception as e:
+                _OCR_STATE["error"] = str(e)
+                _OCR_STATE["session"] = None
+            _OCR_STATE["checked"] = True
+    return _OCR_STATE if _OCR_STATE["session"] is not None else None
 
 
 def _first_text_char(text: str) -> str:
@@ -53,49 +88,78 @@ def _first_text_char(text: str) -> str:
 
 
 def ocr_engine_info() -> dict:
-    """Describe which local OCR engine will be used (RapidOCR first)."""
-    if _rapid_engine() is not None:
-        return {"available": True, "engine": "RapidOCR (PP-OCRv4)", "langs": "chi_sim+eng", "bundled": True}
+    """Describe the local OCR engine (bundled PP-OCRv6 ONNX; Tesseract fallback)."""
+    if _ocr_model() is not None:
+        return {"available": True, "engine": "PP-OCRv6 (ONNX，手写增强)", "langs": "中文/英文/数字/假名/符号", "bundled": True}
     langs = _tesseract_langs()
     if langs:
         return {"available": True, "engine": "Tesseract", "langs": langs, "bundled": False}
     return {"available": False, "engine": None, "langs": "", "bundled": False}
 
 
+def _ctc_decode(prob: np.ndarray, keys: list[str]) -> tuple[str, float]:
+    """Greedy CTC decode of [T, C] probabilities using the PP-OCR dictionary."""
+    idx = prob.argmax(axis=1)
+    conf = prob.max(axis=1)
+    text, scores, prev = [], [], -1
+    for i, c in zip(idx.tolist(), conf.tolist()):
+        if i != prev and i != 0:
+            if i < len(keys):
+                text.append(keys[i])
+                scores.append(float(c))
+        prev = i
+    return "".join(text), (float(np.mean(scores)) if scores else 0.0)
+
+
 def ocr_tile_rapid(gray: np.ndarray) -> tuple[str | None, float | None]:
-    engine = _rapid_engine()
-    if engine is None:
+    """Recognise a single character tile with the bundled PP-OCRv6 ONNX model."""
+    st = _ocr_model()
+    if st is None:
         return None, None
     try:
-        h, w = gray.shape[:2]
-        if h < 12 or w < 12:
+        g = np.asarray(gray)
+        if g.ndim == 3:
+            g = cv2.cvtColor(g, cv2.COLOR_BGR2GRAY)
+        h, w = g.shape[:2]
+        if h < 6 or w < 6:
             return None, None
-        # generous white margin helps recognition of a single isolated glyph
-        pad = max(24, int(max(h, w) * 0.12))
-        crop = cv2.copyMakeBorder(gray, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=255)
-        target = 180.0
-        scale = target / max(1.0, min(crop.shape[:2]))
-        if scale > 1.0:
-            crop = cv2.resize(crop, (int(crop.shape[1] * scale), int(crop.shape[0] * scale)),
-                              interpolation=cv2.INTER_CUBIC)
-        bgr = cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR)
-        with _RAPID_LOCK:
-            res, _ = engine(bgr, use_det=True, use_cls=False, use_rec=True)
-        if not res:
+        blur = cv2.GaussianBlur(g, (3, 3), 0)
+        thr, _ = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        ink = blur < float(thr)
+        if float(ink.mean()) > 0.55:
+            ink = ~ink
+            g = 255 - g
+        ys, xs = np.where(ink)
+        if len(xs) < 3:
             return None, None
-        # res: [[box, text, score], ...]; order boxes left-to-right, top-to-bottom
-        def box_key(item):
-            box = np.array(item[0], dtype=float)
-            return (round(float(box[:, 1].min()) / max(12.0, crop.shape[0] * 0.5)), float(box[:, 0].min()))
-        items = sorted(res, key=box_key)
-        text = "".join(str(it[1]) for it in items if len(it) >= 2)
+        y0, y1, x0, x1 = int(ys.min()), int(ys.max()), int(xs.min()), int(xs.max())
+        crop = g[y0:y1 + 1, x0:x1 + 1]
+        bh, bw = crop.shape
+        side = max(bh, bw)
+        pad = max(8, int(round(side * 0.18)))
+        canvas = np.full((side + 2 * pad, side + 2 * pad), 255, dtype=np.uint8)
+        oy = (canvas.shape[0] - bh) // 2
+        ox = (canvas.shape[1] - bw) // 2
+        canvas[oy:oy + bh, ox:ox + bw] = crop
+        # PP-OCR rec expects height 48; a square padded tile works best for single glyphs.
+        img48 = cv2.resize(canvas, (48, 48), interpolation=cv2.INTER_LINEAR)
+        rgb = cv2.cvtColor(img48, cv2.COLOR_GRAY2RGB).astype(np.float32) / 255.0
+        rgb = (rgb - 0.5) / 0.5
+        tensor = rgb.transpose(2, 0, 1)[None, :, :, :]
+        with _OCR_LOCK:
+            out = st["session"].run([st["output"]], {st["input"]: tensor})[0]
+        pred = np.asarray(out)[0].astype(np.float64)  # [T, C]
+        # The exported PaddleOCR ONNX graph already ends with softmax; only
+        # normalise when the output looks like raw logits.
+        row_sums = pred.sum(axis=1)
+        if float(pred.min()) < -1e-4 or float(np.median(row_sums)) < 0.9 or float(np.median(row_sums)) > 1.1:
+            pred = pred - pred.max(axis=1, keepdims=True)
+            pred = np.exp(pred)
+            pred = pred / np.maximum(1e-9, pred.sum(axis=1, keepdims=True))
+        text, conf = _ctc_decode(pred, st["keys"])
         ch = _first_text_char(text)
         if not ch:
             return None, None
-        scores = [float(it[2]) for it in items if len(it) >= 3]
-        conf = max(scores) if scores else None
-        if conf is not None and conf > 1.0:
-            conf = conf / 100.0
         return ch, conf
     except Exception:
         return None, None

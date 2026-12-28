@@ -23,7 +23,7 @@ hiddenimports = (
     + collect_submodules("starlette")
 )
 
-for pkg in ("rapidocr_onnxruntime", "onnxruntime", "fontTools", "cv2"):
+for pkg in ("onnxruntime", "fontTools", "cv2"):
     try:
         d, b, h = collect_all(pkg)
         datas += d
@@ -32,7 +32,7 @@ for pkg in ("rapidocr_onnxruntime", "onnxruntime", "fontTools", "cv2"):
     except Exception:
         pass
 
-for dist in ("fastapi", "uvicorn", "starlette", "pydantic", "python-multipart", "rapidocr_onnxruntime"):
+for dist in ("fastapi", "uvicorn", "starlette", "pydantic", "python-multipart", "onnxruntime"):
     try:
         datas += copy_metadata(dist)
     except Exception:
@@ -47,7 +47,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "matplotlib", "torch", "transformers"],
+    excludes=["tkinter", "matplotlib", "torch", "torchvision", "transformers", "pandas", "scipy", "jedi", "IPython", "sympy", "pytest", "playwright", "onnxscript"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

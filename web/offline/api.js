@@ -12,7 +12,7 @@
   const VALID_POS = ['default', 'left', 'right', 'top', 'bottom', 'middle', 'inside', 'enclosing', 'overlay'];
   const state = {
     ready: false, loading: null, ids: null, mem: new Map(), db: null, dbFailed: false,
-    uploads: new Map(), fontUrls: [], base: null, version: '0.3.0',
+    uploads: new Map(), fontUrls: [], base: null, version: '0.4.0',
   };
 
   function nowSec() { return Date.now() / 1000; }
@@ -145,12 +145,18 @@
     return s ? Array.from(new Set(Array.from(s))) : Array.from(new Set(Array.from(name || '')));
   }
   function aiStatus() {
+    const ni = (Style && Style.neuralInfo) ? Style.neuralInfo() : { engine: '神经网络风格迁移', model: 'models/style_transfer.onnx' };
     return {
       enabled: true, external_enabled: false, local_available: true,
-      local: { available: true, name: '本地 AI 风格引擎（风格迁移）', hint: '内置离线引擎：从手写字学习倾斜、笔宽、宽高比与质感，再迁移到任意字符。' },
+      engine: 'neural_style',
+      local: {
+        available: true,
+        name: '神经网络风格迁移（少样本条件 U-Net，ONNX）',
+        hint: '内置离线神经网络：以你手写的至多 4 个字形为风格参考，把任意字的骨架迁移为你的笔迹（笔宽、倾斜、曲率、质感）；无手写样本时回退到参数化风格。',
+      },
       external: { enabled: false, base_url: null, model: null },
-      base_url: null, model: null,
-      hint: '完全离线模式下使用内置本地 AI 风格引擎（无需网络/密钥）。',
+      base_url: null, model: null, neural: ni,
+      hint: '完全离线模式下使用内置神经网络风格迁移模型（ONNX，无需网络/密钥）。',
     };
   }
   function idsInfo() {
@@ -324,6 +330,12 @@
     const overrides = opts.overrides && typeof opts.overrides === 'object' ? opts.overrides : null;
     const styleInfo = Style.analyzeStyle(p);
     const params = Style.cleanParams(Object.assign({}, styleInfo.params || {}, overrides || {}));
+    let styleRefs = [];
+    let neuralReady = false;
+    try { styleRefs = Style.collectStyleRefs(p); } catch (e) { styleRefs = []; }
+    if (styleRefs.length) {
+      try { await Style.ensureModel(); neuralReady = true; } catch (e) { neuralReady = false; }
+    }
     const charsAll = Array.from(new Set(chars)).filter((c) => typeof c === 'string' && Array.from(c).length === 1 && !/^\s$/.test(c) && !/\s/.test(c));
     let skippedHand = 0, skippedAuto = 0;
     const workAll = [];
@@ -336,6 +348,8 @@
     const work = workAll.slice(0, limit);
     const out = {
       requested: charsAll.length, completed: 0, completed_chars: [], component: 0, local_style: 0,
+      neural_style: 0, heuristic_style: 0, style_refs: styleRefs.length, neural_ready: neuralReady,
+      engine: neuralReady && styleRefs.length ? 'neural_style' : 'local_style',
       skipped_hand: skippedHand, skipped_auto: skippedAuto, failed: [], failed_count: 0,
       truncated, style: params, style_ready: !!styleInfo.ready,
     };
@@ -354,14 +368,28 @@
         }
       }
       if (done) continue;
-      let contours = null;
-      try { contours = Style.styleTransferGlyph(ch, params); } catch (e) { contours = null; }
+      let contours = null, neuralUsed = false;
+      if (neuralReady && styleRefs.length) {
+        try {
+          contours = await Style.neuralStyleTransferGlyph(ch, styleRefs);
+          neuralUsed = !!(contours && contours.length);
+        } catch (e) { contours = null; neuralUsed = false; }
+      }
+      if (!contours) {
+        try { contours = Style.styleTransferGlyph(ch, params); } catch (e) { contours = null; }
+      }
       if (contours && contours.length) {
         removeAutoVariants(p, ch);
-        addVariant(p, ch, { source: 'style', contours, auto: true, note: 'local AI style completion', engine: 'local_style' });
-        out.local_style++; out.completed++; out.completed_chars.push(ch);
+        addVariant(p, ch, {
+          source: 'style', contours, auto: true,
+          note: neuralUsed ? 'neural few-shot style transfer (U-Net)' : 'local parametric style fallback',
+          engine: neuralUsed ? 'neural_style' : 'local_style',
+        });
+        out.local_style++;
+        out[neuralUsed ? 'neural_style' : 'heuristic_style']++;
+        out.completed++; out.completed_chars.push(ch);
       } else {
-        out.failed.push({ char: ch, reason: '风格化描摹失败' });
+        out.failed.push({ char: ch, reason: '风格迁移失败' });
       }
     }
     out.failed_count = out.failed.length;
@@ -683,6 +711,12 @@
       const p = await requireProject(m[1]);
       const a = Style.analyzeStyle(p);
       a.fallback_available = true;
+      try {
+        const refs = Style.collectStyleRefs(p);
+        a.style_refs = refs.length;
+        a.neural = Style.neuralInfo();
+        a.engine = refs.length ? 'neural_style' : 'parametric_fallback';
+      } catch (e) { a.style_refs = 0; a.engine = 'parametric_fallback'; }
       return a;
     }
     if ((m = /^\/api\/projects\/([^/]+)\/style\/complete$/.exec(pathname)) && method === 'POST') {
@@ -695,8 +729,10 @@
       await saveProject(p);
       const ok = stats.completed_chars; const failed = stats.failed || [];
       return {
-        ok: true, engine: 'local_style', completed: ok, count: ok.length, failed, failed_count: failed.length,
+        ok: true, engine: stats.engine, completed: ok, count: ok.length, failed, failed_count: failed.length,
         skipped_hand: stats.skipped_hand, component_count: stats.component, local_style_count: stats.local_style,
+        neural_style_count: stats.neural_style, heuristic_style_count: stats.heuristic_style,
+        style_refs: stats.style_refs, neural_ready: stats.neural_ready,
         skipped_auto: stats.skipped_auto, truncated: stats.truncated, style: stats.style, style_ready: stats.style_ready,
         summary: summary(p),
       };
@@ -712,8 +748,10 @@
       await saveProject(p);
       const ok = stats.completed_chars; const failed = stats.failed || [];
       return {
-        ok: true, engine: 'local_style', completed: ok, count: ok.length, failed, failed_count: failed.length,
+        ok: true, engine: stats.engine, completed: ok, count: ok.length, failed, failed_count: failed.length,
         skipped_hand: stats.skipped_hand, component_count: stats.component, local_style_count: stats.local_style,
+        neural_style_count: stats.neural_style, heuristic_style_count: stats.heuristic_style,
+        style_refs: stats.style_refs, neural_ready: stats.neural_ready,
         skipped_auto: stats.skipped_auto, truncated: stats.truncated, style: stats.style, style_ready: stats.style_ready,
         summary: summary(p),
       };

@@ -36,7 +36,7 @@ const IDS_OP_LABELS = {
   '⿸': '左上包围结构', '⿹': '右上包围结构', '⿺': '左下包围结构', '⿻': '叠加结构',
 };
 const SOURCE_LABEL = {
-  hand: '手写', photo: '照片', ai: 'AI', style: '本地 AI', component: '部件合成', hybrid: '混合合成',
+  hand: '手写', photo: '照片', ai: 'AI', style: '神经迁移', component: '部件合成', hybrid: '混合合成',
   system: '系统', fallback: '回退', manual: '手写',
 };
 const BRUSH_PRESETS = { pen: [1.16, 0.88, 1.0], brush: [1.48, 0.44, 1.0], marker: [1, 1, 1] };
@@ -305,7 +305,7 @@ function renderInfoBits() {
   const idsEl = $('#metaIds'); idsEl.textContent = idsText; idsEl.title = (ids.hint || '') + ' ' + (ids.source || '');
   const ai = info.ai || {};
   const aiEl = $('#metaAi');
-  aiEl.textContent = ai.local_available ? (ai.external_enabled ? '本地+外部' : '本地就绪') : (ai.enabled ? '外部已配置' : '不可用');
+  aiEl.textContent = ai.local_available ? (ai.external_enabled ? '本地+外部' : '神经网络就绪') : (ai.enabled ? '外部已配置' : '不可用');
   aiEl.title = ai.hint || '';
   const fb = info.fallback || {};
   const fbEl = $('#metaFallback');
@@ -320,7 +320,7 @@ function renderInfoBits() {
   const ocr = info.ocr || {};
   const hint = $('#photoEngineHint');
   if (hint) hint.textContent = ocr.available
-    ? `内置 OCR 可用：${ocr.engine || 'RapidOCR'}（${ocr.langs || '中文/英文/数字'}，本地离线${ocr.bundled ? '，已随包内置' : ''}）`
+    ? `内置 OCR 可用：${ocr.engine || 'PP-OCRv6'}（${ocr.langs || '中文/英文/数字'}，本地离线${ocr.bundled ? '，已随包内置' : ''}）`
     : '当前环境没有可用 OCR：可改用模板预填或自动切分 + 手动填字。';
 
   // charset selects
@@ -369,13 +369,13 @@ function updateExportCharsetUI() {
   const fbOn = $('#exportFallback') ? $('#exportFallback').checked : true;
   $('#exportCharsetHint').textContent = id === 'custom'
     ? '只打包你在下方列出的字符（按输入顺序去重）。'
-    : `共 ${n} 个字符。每个字依次取：手写/照片/外部 AI → 部件合成 → 本地 AI 风格补全${fbOn ? ' → 系统字体回退' : ''}。`;
+    : `共 ${n} 个字符。每个字依次取：手写/照片/外部 AI → 部件合成 → 神经网络风格迁移${fbOn ? ' → 系统字体回退' : ''}。`;
 }
 function updateAiCharsetHint() {
   const sel = $('#aiCharset'); if (!sel) return;
   const el = $('#aiCharsetHint'); if (!el) return;
   const id = sel.value;
-  el.textContent = `共 ${charsetCount(id)} 个字符；已手写的字会跳过，其余优先部件合成、再本地 AI 风格补全（每次最多处理 3000 字，可重复点击处理完整个字符集）。`;
+  el.textContent = `共 ${charsetCount(id)} 个字符；已手写的字会跳过，其余优先部件合成、再神经网络风格迁移（每次最多处理 3000 字，可重复点击处理完整个字符集）。`;
 }
 
 /* ----------------------------- project state ------------------------------ */
@@ -1237,7 +1237,7 @@ function resetPhotoUI(skipState = false) {
   $$('#photoMode button').forEach((b) => b.classList.toggle('active', b.dataset.mode === 'auto'));
   const ocr = state.info && state.info.ocr;
   if ($('#photoEngineHint')) $('#photoEngineHint').textContent = ocr && ocr.available
-    ? `内置 OCR 可用：${ocr.engine || 'RapidOCR'}（${ocr.langs || '中文/英文/数字'}，本地离线${ocr.bundled ? '，已随包内置' : ''}）`
+    ? `内置 OCR 可用：${ocr.engine || 'PP-OCRv6'}（${ocr.langs || '中文/英文/数字'}，本地离线${ocr.bundled ? '，已随包内置' : ''}）`
     : '当前环境没有可用 OCR：可改用模板预填或自动切分 + 手动填字。';
 }
 
@@ -1644,15 +1644,19 @@ async function loadStyleAnalysis() {
   try {
     const a = await api(`${procChar()}/style/analyze`);
     if (!state.project) return;
-    if (!a.ready) {
+    const p = a.params || {};
+    const neural = a.neural || {};
+    const refs = Number(a.style_refs || 0);
+    if (!a.ready && !refs) {
       box.className = 'status-box warn';
-      const need = Math.max(0, 2 - (a.sample_count || 0));
-      box.innerHTML = `<b>尚未从当前项目学到风格</b><br>已检测到 ${a.sample_count || 0} 个手写字形，再手写 ${need} 个即可自动估计倾斜、笔宽与质感；未就绪时会先用系统默认手写风格补全。`;
+      box.innerHTML = `<b>尚未有手写风格参考</b><br>已检测到 ${a.sample_count || 0} 个手写字形。手写至少 1 个字即可作为神经网络风格参考（建议 4 个不同结构的汉字）；没有参考时仍可用参数化风格兜底。`;
       return;
     }
-    const p = a.params || {};
     box.className = 'status-box ok';
-    box.innerHTML = `<b>已从 ${a.sample_count} 个手写字学到你的风格</b><br>倾斜 ${Number(p.slant || 0).toFixed(2)} · 笔宽 ${(Number(p.thickness || 0) * 100).toFixed(1)}% 字高 · 宽高比 ${Number(p.aspect || 1).toFixed(2)} · 质感 ${Math.round(Number(p.roughness || 0) * 100)}% / 抖动 ${Math.round(Number(p.jitter || 0) * 100)}%`;
+    const refLine = refs
+      ? `神经网络风格参考：${refs} 个手写字${refs < 4 ? '（不足 4 个会自动重复使用）' : ''}`
+      : '神经网络暂未就绪，将使用参数化风格兜底';
+    box.innerHTML = `<b>${esc(neural.engine || '神经网络风格迁移')}</b><br>${refLine}<br>参数兜底：倾斜 ${Number(p.slant || 0).toFixed(2)} · 笔宽 ${(Number(p.thickness || 0) * 100).toFixed(1)}% 字高 · 宽高比 ${Number(p.aspect || 1).toFixed(2)} · 质感 ${Math.round(Number(p.roughness || 0) * 100)}% / 抖动 ${Math.round(Number(p.jitter || 0) * 100)}%`;
   } catch (e) {
     box.className = 'status-box warn';
     box.textContent = '读取本地风格参数失败：' + e.message;
@@ -1667,8 +1671,8 @@ function renderAiStatus() {
   if (ai.local_available || ai.external_enabled) {
     box.className = 'status-box ok';
     const ext = ai.external_enabled ? `<br>外部模型端点：${esc(ai.base_url || '')}${ai.model ? ` · ${esc(ai.model)}` : ''}` : '';
-    box.innerHTML = `<b>本地 AI 风格引擎已就绪（离线、无需密钥）</b>${ext}<br>补全结果保存为 <span class="src style">本地 AI</span> 自动字形，不会覆盖手写字形。`;
-    pill.textContent = ai.external_enabled ? '本地+外部' : '本地就绪';
+    box.innerHTML = `<b>神经网络风格迁移引擎已就绪（离线、无需密钥）</b>${ext}<br>补全结果保存为 <span class="src style">神经迁移</span> 自动字形，不会覆盖手写字形。`;
+    pill.textContent = ai.external_enabled ? '本地+外部' : '神经网络就绪';
   } else {
     box.className = 'status-box warn';
     box.innerHTML = `<b>AI 引擎不可用</b><br>${esc(ai.hint || '未找到可用的系统基础字体；请设置 INKFONT_FALLBACK_FONT。')}`;
@@ -1710,7 +1714,7 @@ async function runAiCompletion() {
     const preview = okList.length <= 40 ? okList.join(' ') : okList.slice(0, 40).join(' ') + ' …';
     const parts = [];
     parts.push(`已补全 ${okList.length} 个字${okList.length ? '：' + preview : ''}`);
-    parts.push(`部件合成 ${res.component_count || 0} · 本地风格 ${res.local_style_count || 0}`);
+    parts.push(`部件合成 ${res.component_count || 0} · 神经网络迁移 ${res.neural_style_count != null ? res.neural_style_count : (res.local_style_count || 0)}${res.heuristic_style_count ? ` · 参数兜底 ${res.heuristic_style_count}` : ''}`);
     if (res.skipped_hand) parts.push(`跳过已手写 ${res.skipped_hand}`);
     if (res.skipped_auto) parts.push(`跳过已有自动字形 ${res.skipped_auto}`);
     if (res.truncated) parts.push(`还有 ${res.truncated} 个未处理，请再点一次继续`);
@@ -2104,7 +2108,7 @@ function renderExportResult(res) {
   const reasons = res.missing_reasons || {};
   const reasonText = Object.entries(reasons).map(([k, v]) => `${esc(k)} ×${v}`).join('；');
   const missingPreview = (res.missing_preview || []).map((c) => esc(displayChar(c))).join(' ');
-  const srcText = `手写 ${src.hand || 0} · 照片 ${src.photo || 0} · 外部 AI ${src.ai || 0} · 部件合成 ${src.component || 0} · 混合 ${src.hybrid || 0} · 本地 AI 风格 ${src.style || 0} · 系统回退 ${src.fallback || 0}`;
+  const srcText = `手写 ${src.hand || 0} · 照片 ${src.photo || 0} · 外部 AI ${src.ai || 0} · 部件合成 ${src.component || 0} · 混合 ${src.hybrid || 0} · 神经网络风格迁移 ${src.style || 0} · 系统回退 ${src.fallback || 0}`;
   el.innerHTML = `
     <div class="stat-grid four">
       <div class="stat accent"><b>${res.total}</b><span>打包字数</span></div>

@@ -1,5 +1,6 @@
 /* InkFont Studio — offline OCR & photo tiling.
- * Uses PP-OCRv4 rec (bundled ONNX, ~10.8MB) via onnxruntime-web WASM.
+ * Uses PP-OCRv6 rec-small (bundled ONNX, ~21MB, handwriting-enhanced,
+ * 18,708-character dictionary: Chinese/English/digits/symbols) via onnxruntime-web WASM.
  * Model files live under web/offline/ocr/; nothing is fetched from network.
  */
 (function (root) {
@@ -66,7 +67,7 @@
         ort.env.wasm.simd = true;
         if (ort.env.logLevel != null) ort.env.logLevel = 'error';
       } catch (e) { /* older builds */ }
-      status('正在加载识别模型（约 11MB，仅首次）…');
+      status('正在加载识别模型（约 21MB，仅首次）…');
       const [modelResp, keysResp] = await Promise.all([
         fetch(B + 'ocr/rec.onnx'),
         fetch(B + 'ocr/keys.txt'),
@@ -306,7 +307,7 @@
             const r = await recognizeGrayTile(crop, tw, th);
             if (r.char) {
               t.char = r.char; t.confidence = r.confidence; t.method = 'ocr';
-              t.ocr_engine = 'RapidOCR 离线 (PP-OCRv4 WASM)';
+              t.ocr_engine = 'PP-OCRv6 离线 (WASM，手写增强)';
             }
           } catch (e) { ocrError = String(e.message || e); }
         }
@@ -317,7 +318,7 @@
   }
 
   function ocrInfo() {
-    return { available: true, engine: 'RapidOCR 离线 (PP-OCRv4 WASM)', langs: '中文/英文/数字/假名', bundled: true };
+    return { available: true, engine: 'PP-OCRv6 离线 (WASM，手写增强)', langs: '中文/英文/数字/假名/符号', bundled: true };
   }
 
   const api = { ensureLoaded, recognizeGrayTile, recognizeTileRGBA, autoTiles, gridTiles, segmentImage, ocrInfo, rgbaToGray };

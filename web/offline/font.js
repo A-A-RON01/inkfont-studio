@@ -479,11 +479,18 @@
     const cmapEntries = [];
     const cmapSet = new Set();
     const variantPairs = [];
-    const stats = { total: 0, variant_glyphs: 0, chars_with_variants: 0, hand: 0, photo: 0, ai: 0, style: 0, component: 0, hybrid: 0, fallback: 0, skipped: 0 };
+    const stats = { total: 0, variant_glyphs: 0, chars_with_variants: 0, hand: 0, photo: 0, ai: 0, style: 0, neural_style: 0, heuristic_style: 0, component: 0, hybrid: 0, fallback: 0, skipped: 0 };
     const missing = [];
     const missingReasons = {};
     let maxPoints = 0, maxContours = 0;
     let styleParams = null;
+    let styleRefs = [], neuralReady = false;
+    if (styleFill && includeFallback && root.InkStyle && Style.collectStyleRefs) {
+      try { styleRefs = Style.collectStyleRefs(project); } catch (e) { styleRefs = []; }
+      if (styleRefs.length) {
+        try { await Style.ensureModel(); neuralReady = true; } catch (e) { neuralReady = false; }
+      }
+    }
     let fontBBox = [32767, 32767, -32768, -32768];
     const fallbackRaw = (ch) => (root.InkStyle ? root.InkStyle.fallbackRawContours(ch) : null);
     const t0 = (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -520,11 +527,23 @@
         }
       }
       if (!variants.length && includeFallback && styleFill && root.InkStyle) {
-        try {
-          if (!styleParams) styleParams = Style.analyzeStyle(project).params || Object.assign({}, Style.DEFAULT_PARAMS);
-          const sc = Style.styleTransferGlyph(ch, styleParams);
-          if (sc && sc.length) variants = [{ source: 'style', contours: sc, auto: true }];
-        } catch (e) { /* fall through to raw fallback */ }
+        let sc = null, scNeural = false;
+        if (neuralReady && styleRefs.length) {
+          try {
+            sc = await Style.neuralStyleTransferGlyph(ch, styleRefs);
+            scNeural = !!(sc && sc.length);
+          } catch (e) { sc = null; scNeural = false; }
+        }
+        if (!sc) {
+          try {
+            if (!styleParams) styleParams = Style.analyzeStyle(project).params || Object.assign({}, Style.DEFAULT_PARAMS);
+            sc = Style.styleTransferGlyph(ch, styleParams);
+          } catch (e) { sc = null; }
+        }
+        if (sc && sc.length) {
+          variants = [{ source: 'style', contours: sc, auto: true, engine: scNeural ? 'neural_style' : 'local_style' }];
+          stats[scNeural ? 'neural_style' : 'heuristic_style']++;
+        }
       }
       if (!variants.length && includeFallback && root.InkStyle) {
         const fc = fallbackRaw(ch);
@@ -653,6 +672,10 @@
       missing_reasons: missingReasons,
       features: { rand: feaOk, calt: feaOk },
       style_fill: styleFill,
+      style_engine: neuralReady && styleRefs.length ? 'neural_style' : 'heuristic_style',
+      style_refs: styleRefs.length,
+      neural_style: stats.neural_style,
+      heuristic_style: stats.heuristic_style,
       file: `${fileBase}.ttf`,
       woff: woffBytes ? `${fileBase}.woff` : null,
       size: ttfBytes.byteLength,
