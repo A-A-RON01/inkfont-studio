@@ -1,12 +1,17 @@
 {
-  "epoch": 12,
-  "val_iou": 0.3694986121522056,
+  "arch": "v3-adain-crossattn",
+  "epoch": 5,
+  "val_iou": 0.3803433581565817,
+  "val_dice": 0.5371912995974223,
+  "val_mae": 0.18470016187056898,
   "base": 20,
-  "resolution": 96,
+  "resolution": 128,
   "input_channels": 5,
+  "batch": 1,
   "references": 4,
-  "params": 253721,
+  "ref_pool": 64,
+  "params": 548013,
   "opset": 17,
-  "max_abs_diff": 2.980232238769531e-07,
-  "size_bytes": 1053930
+  "max_abs_diff": 1.0728836059570312e-06,
+  "size_bytes": 2372542
 }

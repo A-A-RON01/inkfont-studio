@@ -241,13 +241,15 @@
   }
 
   /* ------------------- neural few-shot style transfer (ONNX) ---------------- */
-  /* A small conditional U-Net trained with open-licensed fonts (see neural/):
-   * input  [1, 5, 96, 96] = system-font content glyph + 4 user handwriting
-   *                         reference glyphs (tight-fit ink masks)
-   * output [1, 1, 96, 96] = target glyph ink probability in the user's style
+  /* A content U-Net conditioned by multi-scale AdaIN reference statistics and
+   * 8×8 local cross-attention, trained on 53 open-licensed
+   * handwritten/calligraphy styles (see neural/):
+   * input  [1, 5, 128, 128] = system-font content glyph + 4 user handwriting
+   *                           reference glyphs (tight-fit ink masks)
+   * output [1, 1, 128, 128] = target glyph ink probability in the user's style
    * It runs fully offline in the WebView/PWA through onnxruntime-web WASM.
    */
-  const NSIZE = 96, NMARGIN = 8, NREF = 4;
+  const NSIZE = 128, NMARGIN = 12, NREF = 4, NTHRESH = 0.5;
   const NEURAL_ENGINE = 'neural_style';
   let neuralLoading = null, neuralSession = null, neuralNames = null;
   let glyphCanvas = null, gctx = null, fitCanvas = null, fctx = null;
@@ -312,14 +314,14 @@
     return {
       available: true,
       loaded: !!neuralSession,
-      engine: '神经网络风格迁移 (ONNX 少样本条件 U-Net)',
+      engine: '神经网络风格迁移 (ONNX 多尺度 AdaIN + 局部交叉注意力 U-Net)',
       model: 'models/style_transfer.onnx',
       references: NREF,
       resolution: NSIZE,
     };
   }
 
-  /* Fit a tight cropped ink mask (values 0..1) into the 96×96 training layout. */
+  /* Fit a tight cropped ink mask (values 0..1) into the 128×128 training layout. */
   function fitMask96(crop, cw, ch) {
     if (!cw || !ch) return null;
     const side = NSIZE - NMARGIN * 2;
@@ -337,7 +339,7 @@
     return out;
   }
 
-  /* Rasterise hand-drawn contour variants into a tight 96×96 ink mask. */
+  /* Rasterise hand-drawn contour variants into a tight 128×128 ink mask. */
   function contoursToMask96(contours) {
     if (!contours || !contours.length) return null;
     const S = 192;
@@ -395,26 +397,26 @@
     if (typeof document === 'undefined') return null;
     try {
       if (!glyphCanvas) {
-        glyphCanvas = document.createElement('canvas'); glyphCanvas.width = 280; glyphCanvas.height = 280;
+        glyphCanvas = document.createElement('canvas'); glyphCanvas.width = 336; glyphCanvas.height = 336;
         gctx = glyphCanvas.getContext('2d', { willReadFrequently: true });
         fitCanvas = document.createElement('canvas'); fitCanvas.width = NSIZE; fitCanvas.height = NSIZE;
         fctx = fitCanvas.getContext('2d', { willReadFrequently: true });
       }
-      const px = 168;
+      const px = 196;
       gctx.setTransform(1, 0, 0, 1, 0, 0);
-      gctx.fillStyle = '#ffffff'; gctx.fillRect(0, 0, 280, 280);
+      gctx.fillStyle = '#ffffff'; gctx.fillRect(0, 0, 336, 336);
       gctx.fillStyle = '#000000';
       gctx.textBaseline = 'alphabetic'; gctx.textAlign = 'left';
       gctx.font = `${px}px ${FONT_STACKS[0]}, serif`;
       let advance = 0;
       try { advance = gctx.measureText(ch).width || 0; } catch (e) {}
       if (ch !== ' ' && advance > 0 && advance < px * 0.15) return null;
-      gctx.fillText(ch, 30, 214);
-      const data = gctx.getImageData(0, 0, 280, 280).data;
-      let x0 = 280, y0 = 280, x1 = -1, y1 = -1, ink = 0;
-      for (let y = 0; y < 280; y++) {
-        for (let x = 0; x < 280; x++) {
-          if (data[(y * 280 + x) * 4] < 200) {
+      gctx.fillText(ch, 35, 250);
+      const data = gctx.getImageData(0, 0, 336, 336).data;
+      let x0 = 336, y0 = 336, x1 = -1, y1 = -1, ink = 0;
+      for (let y = 0; y < 336; y++) {
+        for (let x = 0; x < 336; x++) {
+          if (data[(y * 336 + x) * 4] < 200) {
             ink++;
             if (x < x0) x0 = x; if (x > x1) x1 = x;
             if (y < y0) y0 = y; if (y > y1) y1 = y;
@@ -471,18 +473,18 @@
     for (let i = 0; i < C; i++) {
       const v = out.data[i];
       probs[i] = v < 0 ? 0 : (v > 1 ? 1 : v);
-      if (probs[i] >= 0.6) inkProb++;
+      if (probs[i] >= NTHRESH) inkProb++;
     }
     const frac = inkProb / C;
     if (frac < 0.012 || frac > 0.62) return null; // reject collapsed predictions
-    // Upsample the 96×96 probability map, smooth pixel stairs, threshold, trace.
+    // Upsample the 128×128 probability map, smooth pixel stairs, threshold, trace.
     const T = Math.max(192, Math.min(320, size || 256));
     let up = G.resizeBilinear(probs, NSIZE, NSIZE, T, T);
     up = G.blurGray(up, T, T, 0.85);
     const gray = new Float32Array(T * T);
     let ink = 0;
     for (let i = 0; i < gray.length; i++) {
-      if (up[i] >= 0.6) { gray[i] = 0; ink++; } else gray[i] = 255;
+      if (up[i] >= NTHRESH) { gray[i] = 0; ink++; } else gray[i] = 255;
     }
     if (ink / (T * T) < 0.012 || ink / (T * T) > 0.62) return null;
     let contours = [];

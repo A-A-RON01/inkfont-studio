@@ -2,19 +2,23 @@
 
 把亲手写的字变成可安装的电脑字体：支持中英文、数字、假名与主流字库（GB2312 / GBK / CJK / 自定义字符），支持数位板 / Apple Pencil / 安卓笔压感，照片 OCR 识别成字并矢量化，手动微调，少量手写通过 **IDS 部首位置形态推广 + 少量样本神经网络风格迁移** 补全字库，一字多形随机（`rand` / `calt`），并保留笔画方向与笔锋动态。
 
-**0.4.0 是完全离线版本 + 神经网络升级 + 已编译客户端版本**：OCR、IDS 完整字表、神经网络风格迁移、字体构建与导出全部在浏览器 / WebView 的纯前端引擎内运行；Android APK、Windows x64 便携版、Linux 桌面版已构建；不连接服务器，也不在首次使用时联网下载模型或数据。
+**0.5.0 是神经网络重新训练升级版（完全离线）**：在 0.4.0 完全离线引擎、PP-OCRv6 手写增强 OCR、IDS 完整字表、Android/Windows/Linux 客户端基础上，重新设计并训练了风格迁移模型（53 个开放许可字体训练、10 个留出验证，128×128，多尺度 AdaIN + 局部交叉注意力 U-Net），并已接入离线引擎与客户端。不连接服务器，也不在首次使用时联网下载模型或数据。
 
-- 版本：`0.4.0`
+- 版本：`0.5.0`（versionCode 5）
 - 主程序许可：**MITNC-1.1**（MIT + No Capture，详见 `LICENSE`；**不是**禁止商用的 NC 条款）
-- 仓库状态：本地仓库（提交历史至 0.3.0，本次 0.4.0 改动待你确认后再提交/推送；未创建 GitHub 远端）
+- 仓库地址：<https://github.com/A-A-RON01/inkfont-studio>（公开仓库；**MITNC-1.1**；0.5.0 已推送）
 
-## 一、0.4.0 改了什么（对应你本轮的三项要求）
+## 一、0.5.0 改了什么（针对“神经网络太差了：找开源或重新训练，多找手写字体”）
 
-| 你的要求 | 0.4.0 的实现 | 真实验收记录 |
-|---|---|---|
-| 更换更合适的（手写）OCR | 离线 OCR 从 PP-OCRv4（6,623 字典，10.8 MB）升级为 **PP-OCRv6_rec_small 手写增强模型**（18,708 字典，21 MB；中文/英文/数字/假名/符号）；前端 WASM 与 Python 后端共用同一个 `rec.onnx` | 在真实手写数据集 `Teklia/CASIA-HWDB2-line` 30 条测试行上：v4 CER 7.18% → v5 4.38% → **v6_small 2.55%**（21/822 错，30 行 1.7 s）；离线样张 11/11 全对，浏览器首次加载+识别 2.34 s（含 21 MB 模型加载），自动切分 11/11 顺序正确 |
-| 使用神经网络进行风格迁移 | 自训练轻量**少样本条件 U-Net**（253,721 参数，96×96 输入 5 通道：1 内容字 + 4 个用户手写参考字；输出同风格概率图→描摹成矢量轮廓）；导出单文件 ONNX（约 1.05 MB），浏览器/WebView 用 ONNX Runtime WASM 推理，Python 后端用 onnxruntime；无手写样本或模型失败时才回退原参数化 SDF | 16 个开放许可字体训练、3 个留出字体验证：val IoU 0.3695 / MAE 0.2578；真断网 PWA 中 AI 补全清晴明 3/3 走神经网络 0.43 s，留出风格（马善政/龙藏/站酷快乐体）预览均有可见风格变化；200 字批量 7.9 s（约 40 ms/字，199 字神经、1 字回退） |
-| 必须编译好客户端 | **Android debug APK**（Capacitor 6 + 内置离线引擎，28 MB，v0.4.0/code 4，apksigner v1+v2 校验通过）；**Windows x64 便携版**（323 MB，官方 Python 3.12.10 embeddable + win_amd64 依赖轮子 + 全部离线资产，双击 `启动 InkFont Studio.cmd`）；**Linux x64 桌面版**（PyInstaller，614 MB） | APK 内已核验包含 `rec.onnx`、`keys.txt`、`style_transfer.onnx`、`ids.tsv`、`index.html`；Linux 冻结构建冒烟 `/api/info` 返回 0.4.0、OCR `PP-OCRv6`、AI `neural_style`/`neural:true`；Windows 便携版已在 Linux 上组装但本机无 Windows 运行环境，未做实机启动（见「已知边界」） |
+| 项目 | 0.4.0 | 0.5.0（本次） | 真实验收记录 |
+|---|---|---|---|
+| 开源方案调研 | — | 检索 One-DM、zi2zi/zi2zi-JiT、MX-Font、FontDiffuser、MetaScript、HiSAC 等；**没有可直接离线嵌入的轻量任意手写参考模型**：One-DM 权重限非商业且为扩散大模型；zi2zi 预训练 generator 仅 27 个固定字体；MX-Font 预训练 87 MB/22.8M 参数且部分代码源自 FUNIT（CC BY-NC-SA 4.0） | 本轮**不引入第三方权重**，保留自训练路线；调研记录见 `neural/README.md` |
+| 训练字体 | 16 个训练 + 3 个留出验证 | **53 个训练 + 10 个留出验证**（63 个开放许可字体：中文硬笔/毛笔/圆体/日文手写 + 18 个拉丁手写体；65 个 TTF 下载/系统字体，全部 OFL 1.1 或 Arphic，不入库） | 验证字体训练时完全未见：Ma Shan Zheng、Long Cang、ZCOOL KuaiLe、JasonHandwriting 8/9、Yomogi、Caveat、Dancing Script、Shadows Into Light、Kalam Bold |
+| 模型结构 | 条件 U-Net + 单一 112 维 FiLM，96×96，253,721 参数 | **内容 U-Net + 多尺度 AdaIN（参考字 64/32/16/8 统计）+ 8×8 局部交叉注意力**，128×128，**548,013 参数**，ONNX **2,372,542 字节**，固定 batch=1、opset 17 | 训练损失 0.48→0.41；ONNX 数值一致性 max_abs_diff 1.07e-6 |
+| 训练配方 | BCE(pos_weight=2)+Dice；内容/目标分别仿射 | 内容与目标**共享同一套随机仿射**；BCE(不加正样本权重)+0.45·Dice+0.5·**墨量比例 L1**；参考字随机 1–4 个、同步膨胀/腐蚀、加噪 | 减少“一律写粗”的偏置；留出验证 MAE 0.2537→0.2045 |
+| 同 10 个留出风格公平对比 | IoU 0.3325，Dice 0.4861，MAE 0.2537（旧模型在 96×96 评测） | **IoU 0.3759（+13.1% 相对），Dice 0.5339，MAE 0.2045（−19.4%）**，阈值 0.50 | 9/10 个留出风格 IoU 提升（Yomogi 0.3633→0.3550 略降）；视觉对比见 `InkFont-Studio-0.5.0-comparison.png` |
+| 已编译客户端 | APK 0.4.0 / Windows 0.4.0 / Linux 0.4.0 | **Android APK 0.5.0（versionCode 5）**、**Windows x64 便携版**、**Linux PyInstaller 桌面版** 均重新嵌入新 ONNX 与 v8 离线缓存 | APK 签名/资产核验、Linux 冻结构建冒烟、浏览器真断网测试见第七节；Windows 便携版为 Linux 上组装，未在 Windows 真机运行 |
+| 0.4.0 已有能力 | OCR / IDS / 压感 / 多字形 / 离线 | 全部保留：PP-OCRv6 手写 OCR（CASIA-HWDB2 30 行 CER 2.55%）、完整 88,937 条 IDS、位置感知部首、压感与笔画方向、`rand`/`calt` 多字形 | pytest 21 passed；离线 OCR 11/11；离线 AI 3/3 0.5 s；200 字 13.1 s（199 神经 + 1 兜底，约 65 ms/字 WASM；Python ONNX 约 19 ms/字） |
 
 ## 二、需求对照表（逐项）
 
@@ -30,7 +34,7 @@
 | 全手写与部分手写补充结合 | ✅ | 用户手写/照片字形永远优先，不被自动字形覆盖；其余按 IDS → 神经迁移 → 参数化 → 系统回退补齐 |
 | 一个字对应多个字体随机出现 | ✅ | 每个字最多 8 个变体；导出写入 OpenType `rand`（随机候选）与 `calt`（相邻轮换）特性，并实测 HarfBuzz 输出不同 gid |
 | 笔画方向 | ✅ | 手写/照片经 `traceBinaryMask` 得到带方向的轮廓，支持逐笔画反转；描摹保留孔洞与外轮廓方向 |
-| 完全离线 | ✅ | `?offline=1`、PWA 安装、APK、桌面版默认离线；Service Worker `inkfont-shell-v6` 预缓存 27 项（含 OCR 21 MB + 神经模型 1 MB + ORT WASM + 完整 IDS）；真断网（终止服务 + `set_offline(True)`）下重载、OCR、神经 AI 补全、导出全部通过 |
+| 完全离线 | ✅ | `?offline=1`、PWA 安装、APK、桌面版默认离线；Service Worker `inkfont-shell-v8` 预缓存 27 项（含 OCR 21 MB + 神经模型 2.37 MB + ORT WASM + 完整 IDS）；真断网（终止服务 + `set_offline(True)`）下重载、OCR、神经 AI 补全、导出全部通过 |
 
 ## 三、交付物与启动方式
 
@@ -38,11 +42,11 @@
 
 | 交付物 | 路径 | 说明 |
 |---|---|---|
-| 待确认源码包 | `inkfont-studio-0.4.0-review.zip` | 不含构建产物与下载字体；含 0.4.0 全部源码、模型、OCR、完整 IDS |
-| Android APK | `InkFontStudio-0.4.0-android-debug.apk` | 28 MB，debug 签名，可直接安装（需允许未知来源）；应用名 InkFont Studio，包名 `studio.inkfont.app`，versionName 0.4.0 |
-| Windows x64 便携版 | `InkFontStudio-0.4.0-windows-x64-portable.zip` | 解压后双击 `启动 InkFont Studio.cmd`（或 `InkFontStudio-debug.cmd` 看日志）；首次启动会起本机随机端口并打开默认浏览器界面（所有引擎离线在浏览器内运行） |
+| 待确认源码包 | `inkfont-studio-0.5.0-review.zip` | 27 MB（86 个文件）；不含构建产物与下载字体；含 0.5.0 全部源码、模型、OCR、完整 IDS 与 `neural/train_v3.py` |
+| Android APK | `InkFontStudio-0.5.0-android-debug.apk` | 29 MB（29,467,879 字节），debug 签名，可直接安装（需允许未知来源）；应用名 InkFont Studio，包名 `studio.inkfont.app`，versionName 0.5.0 |
+| Windows x64 便携版 | `InkFontStudio-0.5.0-windows-x64-portable.zip` | 约 123 MiB（解压约 324 MB）；解压后双击 `启动 InkFont Studio.cmd`（或 `InkFontStudio-debug.cmd` 看日志）；首次启动会起本机随机端口并打开默认浏览器界面（所有引擎离线在浏览器内运行） |
 | Linux x64 桌面版（工作区） | `inkfont-studio/dist/desktop/InkFontStudio/InkFontStudio` | PyInstaller COLLECT 目录；`--no-window --port 8898` 可做服务冒烟；默认打开离线 UI |
-| 0.4.0 README | `InkFont-Studio-0.4.0-README.md` | 本文件副本 |
+| 0.5.0 README | `InkFont-Studio-0.5.0-README.md` | 本文件副本 |
 
 ### 1. 任意静态托管 / PWA
 
@@ -55,7 +59,7 @@ python3 -m http.server 8780 --bind 127.0.0.1 --directory web
 ### 2. Android（已编译）
 
 ```bash
-adb install /path/to/InkFontStudio-0.4.0-android-debug.apk
+adb install /path/to/InkFontStudio-0.5.0-android-debug.apk
 ```
 
 APK 内已包含 `assets/public/offline/` 全部离线资产（完整 IDS、PP-OCRv6、神经风格模型、ORT WASM）。WebView 内无网络请求；首次打开无需下载。
@@ -72,7 +76,7 @@ cd android && ./gradlew assembleDebug --no-daemon
 
 ### 3. Windows（便携版已组装）/ macOS
 
-解压 `InkFontStudio-0.4.0-windows-x64-portable.zip`，双击 `启动 InkFont Studio.cmd`。目录结构：`python/`（官方 Python 3.12.10 embeddable + `Lib/site-packages` 中已解包的 FastAPI/uvicorn/onnxruntime/OpenCV/NumPy/Pillow/fontTools 等 win_amd64 轮子）、`desktop/launcher.py`、`fontstudio/`、`web/`（含全部离线模型）。没有打包 `pywebview`，因此无原生窗口时自动使用系统默认浏览器显示本机界面（与 Linux 版回退逻辑一致）。
+解压 `InkFontStudio-0.5.0-windows-x64-portable.zip`，双击 `启动 InkFont Studio.cmd`。目录结构：`python/`（官方 Python 3.12.10 embeddable + `Lib/site-packages` 中已解包的 FastAPI/uvicorn/onnxruntime/OpenCV/NumPy/Pillow/fontTools 等 win_amd64 轮子）、`desktop/launcher.py`、`fontstudio/`、`web/`（含全部离线模型）。没有打包 `pywebview`，因此无原生窗口时自动使用系统默认浏览器显示本机界面（与 Linux 版回退逻辑一致）。
 
 从源码构建原生单文件 EXE（需要 Windows 机器或 GitHub Actions）：
 
@@ -118,17 +122,17 @@ npx cap open ios   # 在 Xcode 中签名并 Archive
 | `charsets.js` | 字符集数据（GB2312、GBK、CJK、拉丁、标点、假名等） |
 | `geom.js` | 几何/轮廓/距离变换/模糊/Otsu/连通域/描摹（纯 JS） |
 | `ids.js` + `ids.tsv` | 位置感知 IDS 部首合成，完整表 88,937 条（GPLv2 独立数据，声明见 `IDS_NOTICE.md`） |
-| `style.js` | 手写风格分析（参数化兜底）+ **神经网络风格迁移**（加载 `models/style_transfer.onnx`，共享 ORT WASM；4 个手写参考字→内容骨架迁移→阈值 0.6→描摹） |
+| `style.js` | 手写风格分析（参数化兜底）+ **神经网络风格迁移**（加载 `models/style_transfer.onnx`，共享 ORT WASM；4 个手写参考字→内容骨架迁移→阈值 0.5→描摹） |
 | `font.js` | 纯 JS OpenType/TrueType 构建（glyf/loca/cmap/hmtx/name/OS/2/post/GSUB rand+calt）与 WOFF 封装 |
 | `ocr.js` + `ocr/rec.onnx` + `ocr/keys.txt` | **PP-OCRv6_rec_small** 手写增强单字识别（18,708 字典，21 MB，Apache-2.0）；网格/自动切分 |
 | `ocr/vendor/*` | ONNX Runtime Web 1.20.1（WASM，MIT） |
-| `models/style_transfer.onnx` + `.json` | 自训练少样本条件 U-Net，253,721 参数，1,053,930 字节，opset 17 |
+| `models/style_transfer.onnx` + `.json` | 自训练多尺度 AdaIN + 局部交叉注意力 U-Net，548,013 参数，2,372,542 字节，128×128，固定 batch=1，opset 17 |
 | `api.js` | IndexedDB 项目存储 + 与后端同名的 `/api/*` 路由（浏览器内实现） |
-| `web/sw.js` | Service Worker `inkfont-shell-v6`，预缓存 27 项离线资产 |
+| `web/sw.js` | Service Worker `inkfont-shell-v8`，预缓存 27 项离线资产 |
 
 ## 六、可选 Python 后端（服务器模式 / 开发）
 
-默认离线模式不需要 Python 后端；`desktop/launcher.py --server-mode`（或 `uvicorn fontstudio.app:app`）可启用 FastAPI 后端（`fontstudio/`）。0.4.0 起：
+默认离线模式不需要 Python 后端；`desktop/launcher.py --server-mode`（或 `uvicorn fontstudio.app:app`）可启用 FastAPI 后端（`fontstudio/`）。0.4.0 起（0.5.0 沿用同一 ONNX 输入/输出接口，仅模型结构/分辨率更新）：
 
 - OCR：`fontstudio/imaging.py` 直接用 `onnxruntime` 加载同一个 `web/offline/ocr/rec.onnx` + `keys.txt`（不再依赖 `rapidocr_onnxruntime`；模型不可用时才回退 Tesseract）
 - 风格迁移：`fontstudio/stylefill.py` 先用同一个 `models/style_transfer.onnx` 对真实手写参考做神经迁移；无参考字或预测塌缩时回退参数化 SDF
@@ -143,18 +147,17 @@ npx cap open ios   # 在 Xcode 中签名并 Archive
 | `INKFONT_RUNTIME` | 运行时目录（项目/上传/临时文件） |
 | `INKFONT_AI_BASE_URL` / `INKFONT_AI_API_KEY` / `INKFONT_AI_MODEL` | 可选外部字形生成模型端点（默认关闭） |
 
-## 七、测试与验证记录（0.4.0 实测）
+## 七、测试与验证记录（0.5.0 实测）
 
 - **后端 pytest**：`python3 -m pytest tests -q` → `21 passed, 1 warning`
-- **离线 UI 端到端**（Chromium Playwright，`?offline=1`）：毛笔写「永」保存 → 照片 1×11 网格 OCR 得到 `永和九岁在癸全能龍A9`（2.34 s）→ 导入 11 字 → AI 补全「清晴明」3/3 神经网络迁移 0.40 s → 导出含 8 字形的 TTF（4.0 KB）下载成功；无页面错误
-- **真断网 PWA**（终止 HTTP 服务 + `context.set_offline(True)` 后重载）：SW 缓存 27 项无缺失；断网 OCR 11/11（2.25 s）；断网神经网络 AI 补全 3/3（0.43 s，风格参考 4 个手写字）；断网导出 6 字 0 缺失；无页面错误
-- **OCR 浏览器测试**：样张 1×11 全对（1.95 s，含模型加载）；自动切分 11/11 顺序正确；候选模型在 CASIA-HWDB2 手写行：v4 7.18%、v5 4.38%、v6_tiny 4.87%、**v6_small 2.55%**（30 行 CPU 1.7 s）
-- **神经网络风格迁移**：留出风格（Ma Shan Zheng / Long Cang / ZCOOL KuaiLe）与 UKai 预览均产生对应的笔形/笔宽变化；200 字批量 7.9 s（199 神经 + 1 参数兜底，约 40 ms/字）
-- **引擎 API 与移动视口**：`/api/info` 版本 0.4.0，`ocr=PP-OCRv6 (ONNX，手写增强)`，`ai.engine=neural_style, neural.available=true`；桌面默认离线；390×844 视口宽度 390、无横向溢出、照片/AI/导出三页 overflow 均为 0
-- **Python 后端神经路径**：构造 4 个手写参考字后调用 `style_complete(['清','晴','明'], use_ids=False)` 返回 `engine=neural_style, neural_style=3`，每个字均产生轮廓
-- **Android**：`./gradlew assembleDebug --no-daemon` BUILD SUCCESSFUL；`apksigner verify` v1/v2 通过；`aapt dump badging` 显示 `versionName='0.4.0' versionCode='4'`；APK 内 `assets/public/offline/models/style_transfer.onnx` 1,053,930 字节、`ocr/rec.onnx` 21,234,383 字节、`keys.txt` 74,946 字节
-- **Linux 桌面**：PyInstaller 构建成功（614 MB）；冻结程序 `--no-window --port 8898` 冒烟通过，`/api/info` 与 `/offline/models/style_transfer.onnx`、`/offline/ocr/rec.onnx` 均 200
-- **Windows 便携版**：组装完成（323 MB，未压缩；官方 Python 3.12.10 embeddable + 26 个 win_amd64/纯 Python 轮子，依赖顶层目录已核对含 `onnxruntime/uvicorn/fastapi/cv2/numpy/fontTools/PIL/multipart/pydantic`）；**未在 Windows 真机运行**（本机为 Linux）
+- **最终模型公平对比**（`/tmp/neural3/eval_final.py`，10 个留出字体 × 2×16 样本，阈值扫描 0.30–0.60）：旧 0.4.0 ONNX best IoU 0.3325 / Dice 0.4861 / MAE 0.2537 @0.50；新 0.5.0 ONNX best IoU **0.3759** / Dice **0.5339** / MAE **0.2045** @0.50；9/10 风格 IoU 提升（Yomogi 略降 0.0083）；对比图 `InkFont-Studio-0.5.0-comparison.png`
+- **模型导出**：`web/offline/models/style_transfer.onnx` 2,372,542 字节、548,013 参数、128×128、batch=1、opset 17；ONNX Runtime 与 PyTorch 输出 max_abs_diff **1.07e-6**
+- **真断网 PWA**（Chromium Playwright，`?offline=1`，终止 HTTP 服务 + `context.set_offline(True)` 重载）：Service Worker `inkfont-shell-v8` 缓存 27 项无缺失；离线 OCR 11/11（`永和九岁在癸全能龍A9`）；离线神经网络 AI 补全「清晴明」3/3，耗时 0.5 s（含首次模型加载）；离线导出 6 字 0 缺失；页面错误 0
+- **浏览器 WASM 批量性能**：200 字补全 13.1 s（199 神经 + 1 参数兜底，约 65.4 ms/字；旧 0.4.0 为 7.9 s / 40 ms/字，因 128×128 分辨率与交叉注意力约慢 1.65×）
+- **Python 后端**：`TestClient` `/api/info` 返回 `version=0.5.0`、OCR `PP-OCRv6`、`ai.engine=neural_style`、`neural.available=true`、模型 `resolution=128`、`references=4`；ONNX Runtime 单字推理约 19.4 ms（2 线程）
+- **Android**：`./gradlew assembleDebug --no-daemon` BUILD SUCCESSFUL；`apksigner verify` v1/v2 通过；`aapt dump badging` 显示 `versionName='0.5.0' versionCode='5'`；APK 内 `assets/public/offline/models/style_transfer.onnx` 2,372,542 字节、`ocr/rec.onnx` 21,234,383 字节、`keys.txt` 74,946 字节
+- **Linux 桌面**：PyInstaller 重新构建成功（616 MB）；冻结程序 `--no-window --port 8898` 冒烟通过，`/api/info` 返回 0.5.0，`/offline/models/style_transfer.onnx`、`/offline/ocr/rec.onnx` 均 200
+- **Windows 便携版**：重新组装完成（324 MB 未压缩；官方 Python 3.12.10 embeddable + 依赖轮子 + 新 `web/`/`fontstudio/`）；**未在 Windows 真机运行**（本机为 Linux）
 
 ## 八、目录结构
 
@@ -184,7 +187,7 @@ inkfont-studio/
 
 1. **iOS**：无 macOS/Xcode，本轮无法编译签名 IPA；仅提供 Capacitor iOS 工程配置与 CI 工作流。
 2. **Windows 客户端形态**：当前交付为便携版（`启动 InkFont Studio.cmd` + 内置 Python 运行时，自动打开默认浏览器），**不是** PyInstaller 单文件 EXE；且未在 Windows 真机运行验证。仓库的 `.github/workflows/build-desktop.yml` 可在 Windows runner 生成真正的 `InkFontStudio.exe`。
-3. **神经网络风格迁移质量**：模型仅 253,721 参数，留出风格验证 IoU 0.3695；对粗笔/毛笔/圆润体效果明显，对极细手写体笔画会偏粗或局部粘连；200 字中约 1/200 会因输出塌缩回退参数化风格。它只迁移**风格**（笔宽/倾斜/曲率/质感），不改变内容字结构；内容骨架来自设备系统衬线字体（Noto Serif CJK / 宋体 / SimSun）。
+3. **神经网络风格迁移质量**：0.5.0 模型 548,013 参数、128×128，10 个留出字体公平对比 IoU 0.3759（旧 0.3325）、MAE 0.2045（旧 0.2537）；对毛笔/粗笔/圆体/Bold 提升明显（如 Kalam Bold 0.4574→0.5839），但仍是小型离线模型——对极细连笔/草书（Dancing Script、Long Cang）会偏粗或丢失连接（`ink_pred/ink_target ≈ 1.4–2.0`）；约 1/200 字会因输出塌缩回退参数化风格。它只迁移**风格**（笔宽/倾斜/曲率/质感），不改变内容字结构；内容骨架来自设备系统衬线字体（Noto Serif CJK / 宋体 / SimSun）。若追求照片级笔迹复刻，需要 20M+ 参数的扩散/大模型，不符合当前离线移动端定位。
 4. **Android APK** 为 debug 签名（可安装测试，不适合直接上架），release 签名需你的 keystore。
 5. **桌面/便携版默认运行离线 UI**；`--server-mode` 才走 Python 后端（可用但非默认）。
 6. **网络与外部接口**：完全离线模式下零网络请求；`sw.js` 仅缓存同源静态资源，`/api/*` 永不缓存。

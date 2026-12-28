@@ -248,7 +248,7 @@ def style_transfer_glyph(project: dict, ch: str, fallback=None, params: dict | N
                          size: int = _RENDER_SIZE, allow_neural: bool = True, refs=None):
     """Generate vector contours for ``ch`` in the user's learned style.
 
-    Prefers the few-shot neural U-Net when handwritten references exist and the
+    Prefers the few-shot neural AdaIN + cross-attention U-Net when handwritten references exist and the
     ONNX model is bundled; otherwise falls back to the parametric SDF style.
     """
     if not ch:
@@ -277,9 +277,10 @@ def style_transfer_glyph(project: dict, ch: str, fallback=None, params: dict | N
 # ---------------------------------------------------------------------------
 _NEURAL_LOCK = threading.Lock()
 _NEURAL_STATE = {"checked": False, "session": None, "name": None}
-_NEURAL_SIZE = 96
-_NEURAL_MARGIN = 8
+_NEURAL_SIZE = 128
+_NEURAL_MARGIN = 12
 _NEURAL_REFS = 4
+_NEURAL_THRESHOLD = 0.5
 _ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -321,7 +322,7 @@ def neural_model_info() -> dict:
     ok = _neural_model() is not None
     return {
         "available": ok,
-        "engine": "神经网络风格迁移 (ONNX 少样本条件 U-Net)",
+        "engine": "神经网络风格迁移 (ONNX 多尺度 AdaIN + 局部交叉注意力 U-Net)",
         "model": "web/offline/models/style_transfer.onnx" if ok else None,
         "resolution": _NEURAL_SIZE,
         "references": _NEURAL_REFS,
@@ -329,7 +330,7 @@ def neural_model_info() -> dict:
 
 
 def _fit_mask96(crop01: np.ndarray) -> np.ndarray | None:
-    """Tight-fit a 0..1 ink crop into the 96×96 (80 px content, 8 px margin) layout."""
+    """Tight-fit a 0..1 ink crop into the 128×128 (104 px content, 12 px margin) layout."""
     h, w = crop01.shape[:2]
     if h < 2 or w < 2:
         return None
@@ -356,7 +357,7 @@ def _contours_to_mask96(contours) -> np.ndarray | None:
 
 
 def collect_style_refs(project: dict, max_refs: int = _NEURAL_REFS) -> list[np.ndarray]:
-    """Collect up to 4 genuine handwritten reference glyph masks (96×96 float ink)."""
+    """Collect up to 4 genuine handwritten reference glyph masks (128×128 float ink)."""
     found = []
     order = 0
     for ch, g in (project.get("glyphs") or {}).items():
@@ -384,16 +385,16 @@ def collect_style_refs(project: dict, max_refs: int = _NEURAL_REFS) -> list[np.n
 
 
 def _content_mask96(fb, ch: str) -> np.ndarray | None:
-    """Render a base glyph tight-fitted into 96×96 exactly like training did."""
+    """Render a base glyph tight-fitted into 128×128 exactly like training did."""
     if not fb or not getattr(fb, "available", False) or not fb.path or not fb.has_char(ch):
         return None
     try:
-        font = _pil_font(fb.path, int(getattr(fb, "face_index", 0) or 0), 168)
+        font = _pil_font(fb.path, int(getattr(fb, "face_index", 0) or 0), 196)
         bb = font.getbbox(ch)
         if not bb or bb[2] <= bb[0] or bb[3] <= bb[1]:
             return None
         w, h = bb[2] - bb[0], bb[3] - bb[1]
-        pad = 12
+        pad = 14
         canvas = Image.new("L", (w + pad * 2, h + pad * 2), 255)
         ImageDraw.Draw(canvas).text((pad - bb[0], pad - bb[1]), ch, font=font, fill=0)
         arr = np.asarray(canvas, dtype=np.uint8)
@@ -430,13 +431,13 @@ def neural_style_glyph(project: dict, ch: str, fallback=None, refs: list[np.ndar
         with _NEURAL_LOCK:
             pred = sess.run(None, {_NEURAL_STATE["name"]: x})[0][0, 0]
         pred = np.clip(pred.astype(np.float32), 0.0, 1.0)
-        frac = float((pred >= 0.6).mean())
+        frac = float((pred >= _NEURAL_THRESHOLD).mean())
         if frac < 0.012 or frac > 0.62:
             return None
         T = 256
         up = cv2.resize(pred, (T, T), interpolation=cv2.INTER_LINEAR)
         up = cv2.GaussianBlur(up, (0, 0), 0.85)
-        mask = ((up >= 0.6).astype(np.uint8)) * 255
+        mask = ((up >= _NEURAL_THRESHOLD).astype(np.uint8)) * 255
         frac2 = float((mask > 0).mean())
         if frac2 < 0.012 or frac2 > 0.62:
             return None
@@ -553,7 +554,7 @@ def style_complete(project: dict, chars: list[str], *, use_ids: bool = True, lim
             _drop_auto_variants(project, ch)
             storage.add_variant(project, ch, {
                 "source": "style", "contours": contours, "auto": True,
-                "note": "neural few-shot style transfer (U-Net)" if neural_used else "local parametric style fallback",
+                "note": "neural few-shot style transfer (AdaIN + cross-attention U-Net)" if neural_used else "local parametric style fallback",
                 "engine": "neural_style" if neural_used else "local_style",
             })
             stats["local_style"] += 1

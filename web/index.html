@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
   <title>InkFont Studio · 手写字体工坊</title>
-  <meta name="version" content="0.4.0">
+  <meta name="version" content="0.5.0">
 </head>
 <body>
 <div class="app" id="app">
@@ -312,7 +312,7 @@
       <header class="view-head">
         <p class="eyebrow">STEP 04 · AI 补全</p>
         <h2>写少量字，内置 AI 按你的风格补全整个字库</h2>
-        <p class="lead">内置离线神经网络风格迁移（少样本条件 U-Net，ONNX，无需密钥）：以你手写的至多 4 个字形作为风格参考，把任意未写字符的骨架迁移成你的笔迹（笔宽、倾斜、曲率、质感）；汉字会优先用 IDS 部件合成，合成不了的再用神经网络迁移，最后才回退系统字体。也可以额外配置外部字形生成模型端点。</p>
+        <p class="lead">内置离线神经网络风格迁移（多尺度 AdaIN + 局部交叉注意力 U-Net，ONNX，无需密钥）：以你手写的至多 4 个字形作为风格参考，把任意未写字符的骨架迁移成你的笔迹（笔宽、倾斜、曲率、质感）；汉字会优先用 IDS 部件合成，合成不了的再用神经网络迁移，最后才回退系统字体。也可以额外配置外部字形生成模型端点。</p>
       </header>
 
       <div class="grid-2">
@@ -347,7 +347,7 @@
 
         <div class="card">
           <h3>神经网络风格迁移（内置）+ 可选外部模型</h3>
-          <p><b>神经网络风格迁移（默认启用）</b>：完全离线运行内置 ONNX 模型（约 1MB 的少样本条件 U-Net，ONNX Runtime WASM 推理）。它接收系统基础字内容图与至多 4 个你手写的参考字形，直接输出你笔迹风格的字形概率图，再描摹成矢量轮廓，保存为 <span class="src style">神经迁移</span> 自动字形。若项目尚无手写样本或模型不可用，才回退旧的参数化风格（SDF 笔宽/倾斜/质感）与系统字体。</p>
+          <p><b>神经网络风格迁移（默认启用）</b>：完全离线运行内置 ONNX 模型（约 2MB 的多尺度 AdaIN + 局部交叉注意力 U-Net，ONNX Runtime WASM 推理）。它接收系统基础字内容图与至多 4 个你手写的参考字形，直接输出你笔迹风格的字形概率图，再描摹成矢量轮廓，保存为 <span class="src style">神经迁移</span> 自动字形。若项目尚无手写样本或模型不可用，才回退旧的参数化风格（SDF 笔宽/倾斜/质感）与系统字体。</p>
           <ul class="tips">
             <li>越多样化的手写参考越稳定：1 个字即可运行（4 个参考通道重复该字），建议手写 4–10 个不同结构的字；训练时覆盖了 1–4 个参考字的情形。</li>
             <li>支持中文、拉丁字母、数字、假名与符号：只要系统基础字体里有字形就能转成你的风格。</li>

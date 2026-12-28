@@ -12,7 +12,7 @@
   const VALID_POS = ['default', 'left', 'right', 'top', 'bottom', 'middle', 'inside', 'enclosing', 'overlay'];
   const state = {
     ready: false, loading: null, ids: null, mem: new Map(), db: null, dbFailed: false,
-    uploads: new Map(), fontUrls: [], base: null, version: '0.4.0',
+    uploads: new Map(), fontUrls: [], base: null, version: '0.5.0',
   };
 
   function nowSec() { return Date.now() / 1000; }
@@ -151,7 +151,7 @@
       engine: 'neural_style',
       local: {
         available: true,
-        name: '神经网络风格迁移（少样本条件 U-Net，ONNX）',
+        name: '神经网络风格迁移（多尺度 AdaIN + 局部交叉注意力 U-Net，ONNX）',
         hint: '内置离线神经网络：以你手写的至多 4 个字形为风格参考，把任意字的骨架迁移为你的笔迹（笔宽、倾斜、曲率、质感）；无手写样本时回退到参数化风格。',
       },
       external: { enabled: false, base_url: null, model: null },
@@ -382,7 +382,7 @@
         removeAutoVariants(p, ch);
         addVariant(p, ch, {
           source: 'style', contours, auto: true,
-          note: neuralUsed ? 'neural few-shot style transfer (U-Net)' : 'local parametric style fallback',
+          note: neuralUsed ? 'neural few-shot style transfer (AdaIN + cross-attention U-Net)' : 'local parametric style fallback',
           engine: neuralUsed ? 'neural_style' : 'local_style',
         });
         out.local_style++;

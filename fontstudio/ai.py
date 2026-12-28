@@ -87,7 +87,7 @@ def status() -> dict:
         "neural": neural,
         "local": {
             "available": local_ok,
-            "name": "神经网络风格迁移（少样本条件 U-Net，ONNX）",
+            "name": "神经网络风格迁移（多尺度 AdaIN + 局部交叉注意力 U-Net，ONNX）",
             "hint": "内置离线神经网络：以至多 4 个手写字为风格参考，把任意字骨架迁移成你的笔迹；"
                     "无手写样本时回退参数化风格；手写/部件合成的字优先，不会覆盖手写字形。",
         },
