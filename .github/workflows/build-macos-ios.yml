@@ -1,0 +1,190 @@
+name: Build macOS & iOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS desktop (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-desktop.txt
+
+      - name: Build .app with PyInstaller
+        run: pyinstaller desktop/InkFontStudio.spec --noconfirm --clean
+
+      - name: Smoke test bundled app (offline HTTP engine)
+        run: |
+          APP="dist/InkFont Studio.app"
+          test -d "$APP"
+          "$APP/Contents/MacOS/InkFontStudio" --no-window --port 8765 > /tmp/inkfont-macos.log 2>&1 &
+          PID=$!
+          OK=0
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8765/api/health >/tmp/inkfont-health.json 2>/dev/null; then
+              OK=1
+              break
+            fi
+            sleep 1
+          done
+          cat /tmp/inkfont-health.json 2>/dev/null || true
+          kill "$PID" 2>/dev/null || true
+          if [ "$OK" != "1" ]; then
+            cat /tmp/inkfont-macos.log
+            exit 1
+          fi
+
+      - name: Package macOS app
+        run: |
+          set -euo pipefail
+          APP="dist/InkFont Studio.app"
+          VER=$(python -c "import json;print(json.load(open('mobile/package.json'))['version'])")
+          ZIP="InkFontStudio-${VER}-macOS-${{ matrix.arch }}.zip"
+          mkdir -p release-assets
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "release-assets/${ZIP}"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist"
+          lipo -info "$APP/Contents/MacOS/InkFontStudio" || true
+          ls -lh "release-assets/${ZIP}"
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: InkFontStudio-macOS-${{ matrix.arch }}
+          path: release-assets/InkFontStudio-*-macOS-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
+  ios:
+    name: iOS app (unsigned IPA + simulator)
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build Capacitor iOS project
+        run: |
+          set -euo pipefail
+          cd mobile
+          python3 ../scripts/sync_mobile.py
+          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+          if [ ! -d ios ]; then
+            npx cap add ios
+          fi
+          npx cap sync ios
+          python3 ../scripts/patch_capacitor_native.py
+          command -v pod >/dev/null 2>&1 || brew install cocoapods
+          cd ios/App
+          pod install
+
+      - name: Build unsigned device IPA (iphoneos)
+        run: |
+          set -euo pipefail
+          cd mobile/ios/App
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -derivedDataPath build-device \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+          APP="build-device/Build/Products/Release-iphoneos/App.app"
+          test -d "$APP"
+          VER=$(python3 -c "import json;print(json.load(open('../../../mobile/package.json'))['version'])")
+          OUT="$GITHUB_WORKSPACE/release-assets"
+          mkdir -p "$OUT" Payload
+          rm -rf Payload/App.app
+          cp -R "$APP" Payload/App.app
+          zip -qry "$OUT/InkFontStudio-${VER}-ios-unsigned.ipa" Payload
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist"
+          lipo -info "$APP/App"
+          ls -lh "$OUT/InkFontStudio-${VER}-ios-unsigned.ipa"
+
+      - name: Build simulator app (iphonesimulator)
+        run: |
+          set -euo pipefail
+          cd mobile/ios/App
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build-sim \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+          APP="build-sim/Build/Products/Release-iphonesimulator/App.app"
+          test -d "$APP"
+          VER=$(python3 -c "import json;print(json.load(open('../../../mobile/package.json'))['version'])")
+          OUT="$GITHUB_WORKSPACE/release-assets"
+          mkdir -p "$OUT"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$OUT/InkFontStudio-${VER}-ios-simulator.zip"
+          lipo -info "$APP/App"
+          ls -lh "$OUT/InkFontStudio-${VER}-ios-simulator.zip"
+
+      - name: Upload iOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: InkFontStudio-iOS
+          path: |
+            release-assets/InkFontStudio-*-ios-unsigned.ipa
+            release-assets/InkFontStudio-*-ios-simulator.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [macos, ios]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ls -lh release-assets
+          TAG="${GITHUB_REF_NAME}"
+          NOTES=".github/RELEASE_NOTES_v0.6.0.md"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" \
+              --title "InkFont Studio ${TAG#v}" --notes-file "$NOTES"
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets
