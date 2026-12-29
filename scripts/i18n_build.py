@@ -164,6 +164,92 @@ def translate_missing(missing: list[str]) -> dict[str, dict[str, str]]:
     return result
 
 
+BAD_SUBSTRINGS = (
+    "syria", "protest", "could not close", "temporary folder", "never better",
+    "tagalog", "modelend", "kwangup", "twilight", "poignant", "qzxq", "qxz",
+    "`", "mackerel", "backslides", "crunchs",
+)
+TECH_WORDS_OK = {
+    "inkfont", "opentype", "apple", "pencil", "pointer", "events", "wacom", "latin",
+    "extended", "ascii", "json", "png", "ttf", "woff", "ids", "ocr", "onnx", "wasm",
+    "comfyui", "http", "https", "local", "canvas", "shift", "enter", "ctrl", "sans",
+    "unicode", "cjk", "gb2312", "hanzi", "kana", "adain", "runtime", "spatial",
+}
+
+
+def _numbers_list(s: str) -> list[float]:
+    t = re.sub(r"\{\d+\}", " ", s or "")
+    t = re.sub(r"https?://\S+", " ", t)
+    t = re.sub(r"U\+[0-9A-Fa-f]+", " ", t)
+    vals = []
+    for tok in re.findall(r"(?<![\w.])\d+(?:,\d{3})*(?:\.\d+)?", t):
+        try:
+            vals.append(float(tok.replace(",", "")))
+        except ValueError:
+            pass
+    return vals
+
+
+def placeholders_ok(src: str, val: str) -> bool:
+    return sorted(re.findall(r"\{\d+\}", src)) == sorted(re.findall(r"\{\d+\}", val))
+
+
+def numbers_ok(src: str, val: str) -> bool:
+    clean_src = re.sub(r"\{\d+\}", " ", src or "")
+    s_vals = _numbers_list(src)
+    v_vals = _numbers_list(val)
+    allowed = list(s_vals)
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*万", clean_src):
+        allowed.append(float(m.group(1)) * 10000.0)
+    for ch, num in (("一", 1.0), ("二", 2.0), ("两", 2.0), ("三", 3.0), ("四", 4.0),
+                    ("五", 5.0), ("六", 6.0), ("七", 7.0), ("八", 8.0), ("九", 9.0),
+                    ("十", 10.0), ("半", 0.5)):
+        if ch in clean_src:
+            allowed.append(num)
+    def has_num(pool, target):
+        return any(abs(a - target) < 1e-6 for a in pool)
+    for v in v_vals:
+        if not has_num(allowed, v):
+            return False
+    for s_v in set(s_vals):
+        if not has_num(v_vals, s_v) and not has_num(v_vals, s_v * 10000.0):
+            return False
+    return True
+
+
+def quality_ok(src: str, val: str, lg: str) -> bool:
+    if not isinstance(val, str) or not val.strip():
+        return False
+    v = val.strip()
+    low = v.lower()
+    if any(b in low for b in BAD_SUBSTRINGS):
+        return False
+    if re.search(r"%[sd]", v) and not re.search(r"%[sd]", src):
+        return False
+    if not placeholders_ok(src, v) or not numbers_ok(src, v):
+        return False
+    s_len = len(re.sub(r"\s+", "", src))
+    v_len = len(re.sub(r"\s+", "", v))
+    if s_len >= 8 and lg != "zh-TW":
+        if v_len < s_len * 0.25 or v_len > s_len * 3.5 + 30:
+            return False
+    if lg == "ko":
+        for w in re.findall(r"[A-Za-z]{5,}", v):
+            if w.lower() not in TECH_WORDS_OK:
+                return False
+    return True
+
+
+def to_zh_tw(src: str) -> str:
+    try:
+        import opencc
+        cc = opencc.OpenCC("s2twp")
+        out = cc.convert(src)
+    except Exception:
+        out = src
+    return out.replace("引數", "參數")
+
+
 def main() -> None:
     data_js = (WEB / "i18n-data.js").read_text(encoding="utf-8")
     prefix = data_js.split("window.InkI18nData =", 1)[0]
@@ -181,10 +267,12 @@ def main() -> None:
 
     overrides_path = ROOT / "scripts" / "i18n_overrides.json"
     overrides = json.loads(overrides_path.read_text(encoding="utf-8")) if overrides_path.exists() else {}
+    en_reviewed_path = ROOT / "scripts" / "i18n_en_reviewed.json"
+    en_reviewed = json.loads(en_reviewed_path.read_text(encoding="utf-8")) if en_reviewed_path.exists() else {}
 
     ordered: list[str] = []
     seen: set[str] = set()
-    for s in old_sources + found + list(overrides.keys()):
+    for s in old_sources + found + list(overrides.keys()) + list(en_reviewed.keys()):
         s = _norm(s)
         if _is_ui_candidate(s) and s not in seen:
             seen.add(s)
@@ -193,46 +281,93 @@ def main() -> None:
     missing = []
     for s in ordered:
         for lg in LANGS:
-            val = (overrides.get(s) or {}).get(lg)
+            if lg == "zh-TW":
+                continue
+            val = (overrides.get(s) or {}).get(lg) or (en_reviewed.get(s) if lg == "en" else None)
             if isinstance(val, str) and val.strip():
                 continue
             prev = (old_langs.get(lg) or {}).get(s)
-            if isinstance(prev, str) and prev.strip():
+            if isinstance(prev, str) and prev.strip() and quality_ok(s, prev, lg):
                 continue
             missing.append(s)
             break
 
-    new_trans = translate_missing(missing) if missing else {}
-    # Reviewed fallback translations embedded here for offline environments
-    # where Argos is not installed (keys overridden by i18n_overrides.json).
+    # Only newly added, never-seen source strings are sent to MT; bad MT output
+    # is filtered by quality_ok afterwards and falls back to English.
+    old_only_missing = [s for s in missing if s not in old_sources and s not in en_reviewed]
+    new_trans = translate_missing(old_only_missing) if old_only_missing else {}
     builtin_fallback = json.loads((ROOT / "scripts" / "i18n_builtin_fallback.json").read_text(encoding="utf-8")) \
         if (ROOT / "scripts" / "i18n_builtin_fallback.json").exists() else {}
 
     langs_out = {lg: {} for lg in LANGS}
+    stats = {"en_fallback": 0, "dropped_dirty": 0}
+
     for s in ordered:
-        for lg in LANGS:
-            ov = (overrides.get(s) or {}).get(lg)
-            if isinstance(ov, str) and ov.strip():
-                val = ov.strip()
-            elif lg in (old_langs) and isinstance((old_langs[lg] or {}).get(s), str) and old_langs[lg][s].strip():
-                val = old_langs[lg][s]
-            elif lg in (builtin_fallback.get(s) or {}):
-                val = builtin_fallback[s][lg]
+        # 1. English: overrides > en_reviewed > clean old > builtin_fallback > clean MT > source-free fallback
+        en_candidates = [
+            (overrides.get(s) or {}).get("en"),
+            en_reviewed.get(s),
+            (old_langs.get("en") or {}).get(s),
+            (builtin_fallback.get(s) or {}).get("en"),
+            (new_trans.get(s) or {}).get("en"),
+        ]
+        en_val = None
+        for cand in en_candidates:
+            if isinstance(cand, str) and cand.strip():
+                c = cand.strip()
+                if quality_ok(s, c, "en"):
+                    en_val = c
+                    break
+                if cand == en_reviewed.get(s) or cand == (overrides.get(s) or {}).get("en"):
+                    raise SystemExit(f"Manual English fails quality check: {s!r} -> {c!r}")
+        if not en_val:
+            raise SystemExit(f"No clean English available for {s!r} (old={old_langs.get('en', {}).get(s)!r})")
+        langs_out["en"][s] = en_val
+
+        # 2. zh-TW: manual override if clean, else OpenCC s2twp from simplified source (exact parity).
+        tw_ov = (overrides.get(s) or {}).get("zh-TW")
+        if isinstance(tw_ov, str) and tw_ov.strip() and quality_ok(s, tw_ov.strip(), "zh-TW"):
+            langs_out["zh-TW"][s] = tw_ov.strip()
+        else:
+            langs_out["zh-TW"][s] = to_zh_tw(s)
+
+        # 3. Other languages: manual override > clean legacy > clean builtin > clean MT > English fallback.
+        for lg in ("ko", "es", "fr", "de", "ru"):
+            cands = [
+                (overrides.get(s) or {}).get(lg),
+                (old_langs.get(lg) or {}).get(s),
+                (builtin_fallback.get(s) or {}).get(lg),
+                (new_trans.get(s) or {}).get(lg),
+            ]
+            chosen = None
+            for idx, cand in enumerate(cands):
+                if isinstance(cand, str) and cand.strip() and quality_ok(s, cand.strip(), lg):
+                    chosen = cand.strip()
+                    break
+            if chosen:
+                langs_out[lg][s] = chosen
             else:
-                val = (new_trans.get(s) or {}).get(lg, "")
-            if not isinstance(val, str) or not val.strip():
-                raise SystemExit(f"Missing translation for {lg}: {s!r}")
-            # Enforce {n} placeholder parity for overridden strings.
-            for ph in re.findall(r"\{\d+\}", s):
-                if ph not in val:
-                    raise SystemExit(f"Placeholder {ph} missing in {lg} translation of {s!r}: {val}")
-            langs_out[lg][s] = val
+                langs_out[lg][s] = en_val
+                stats["en_fallback"] += 1
+                if cands[0] or cands[1]:
+                    stats["dropped_dirty"] += 1
+
+        # Final hard assertions across every language
+        for lg in LANGS:
+            val = langs_out[lg][s]
+            if not placeholders_ok(s, val):
+                raise SystemExit(f"Placeholder mismatch [{lg}] {s!r} -> {val!r}")
+            if not numbers_ok(s, val):
+                raise SystemExit(f"Number mismatch [{lg}] {s!r} -> {val!r}")
+            if any(b in val.lower() for b in BAD_SUBSTRINGS):
+                raise SystemExit(f"Bad substring [{lg}] {s!r} -> {val!r}")
 
     out_text = prefix + "window.InkI18nData = " + json.dumps(
         {"sources": ordered, "langs": langs_out}, ensure_ascii=False, separators=(",", ":")
     ) + ";\n"
     (WEB / "i18n-data.js").write_text(out_text, encoding="utf-8")
-    print(f"[i18n] wrote {len(ordered)} source strings x {len(LANGS)} languages; newly translated={len(missing)}")
+    print(f"[i18n] wrote {len(ordered)} source strings x {len(LANGS)} languages; "
+          f"non-en fallback to English slots={stats['en_fallback']} (dirty replaced={stats['dropped_dirty']})")
 
 
 if __name__ == "__main__":

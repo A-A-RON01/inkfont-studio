@@ -4,7 +4,7 @@
  *   (JS modules, full IDS table, ONNX OCR model, ORT WASM runtime) are
  *   precached so the app keeps working with the network completely off.
  */
-const CACHE = 'inkfont-shell-v11';
+const CACHE = 'inkfont-shell-v12';
 const ASSETS = [
   './', './index.html', './styles.css', './i18n-data.js', './i18n.js', './app.js',
   './studio-tools.js', './manifest.webmanifest',
