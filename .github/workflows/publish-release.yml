@@ -9,6 +9,10 @@ on:
         description: Optional build workflow run id to publish (defaults to latest successful run)
         required: false
         type: string
+      extra_run_ids:
+        description: Optional extra build run ids (space separated) to fill missing artifacts
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -21,24 +25,40 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Download build artifacts from latest successful macOS/iOS run
+      - name: Download and verify build artifacts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          VER=$(python3 -c "import json;print(json.load(open('mobile/package.json'))['version'])")
           RUN_ID="${{ inputs.run_id }}"
           if [ -z "$RUN_ID" ]; then
             RUN_ID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-macos-ios.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
           fi
-          echo "Publishing artifacts from run $RUN_ID"
+          echo "Primary build run: $RUN_ID"
           rm -rf download release-assets
           mkdir -p download release-assets
           gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir download
-          find download -type f \( -name 'InkFontStudio-*.zip' -o -name 'InkFontStudio-*.ipa' \) -exec cp -v {} release-assets/ \;
+          find download -type f \( -name 'InkFontStudio-*.zip' -o -name 'InkFontStudio-*.ipa' \) -exec cp -vn {} release-assets/ \; || true
+
+          EXTRA="${{ inputs.extra_run_ids }}"
+          if [ -n "$EXTRA" ]; then
+            for ER in $EXTRA; do
+              echo "Extra build run: $ER"
+              mkdir -p "download_extra_$ER"
+              gh run download "$ER" --repo "$GITHUB_REPOSITORY" --dir "download_extra_$ER"
+              find "download_extra_$ER" -type f \( -name 'InkFontStudio-*.zip' -o -name 'InkFontStudio-*.ipa' \) -exec cp -vn {} release-assets/ \; || true
+            done
+          fi
+
+          echo "Filtering for version $VER artifacts only"
+          find release-assets -maxdepth 1 -type f ! -name "InkFontStudio-${VER}-*" -print -delete
           ls -lh release-assets
-          test -n "$(find release-assets -name 'InkFontStudio-*-macOS-*.zip' | head -1)"
-          test -n "$(find release-assets -name 'InkFontStudio-*-ios-unsigned.ipa' | head -1)"
-          test -n "$(find release-assets -name 'InkFontStudio-*-ios-simulator.zip' | head -1)"
+
+          test -f "release-assets/InkFontStudio-${VER}-macOS-arm64.zip"
+          test -f "release-assets/InkFontStudio-${VER}-macOS-x86_64.zip"
+          test -f "release-assets/InkFontStudio-${VER}-ios-unsigned.ipa"
+          test -f "release-assets/InkFontStudio-${VER}-ios-simulator.zip"
 
       - name: Create or update GitHub Release
         env:
@@ -53,6 +73,12 @@ jobs:
           test -f "$NOTES"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
+            for NAME in $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); do
+              if [ ! -f "release-assets/$NAME" ]; then
+                echo "Removing stale asset: $NAME"
+                gh release delete-asset "$TAG" "$NAME" --repo "$GITHUB_REPOSITORY" --yes
+              fi
+            done
           else
             gh release create "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" \
               --title "InkFont Studio ${TAG#v}" --notes-file "$NOTES"
