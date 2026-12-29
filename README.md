@@ -4,9 +4,10 @@
 
 **0.6.0 是使用体验、精准度与 UI 升级版（完全离线）**：沿用 0.5.0 重新训练并通过公平评测的神经网络模型（128×128、多尺度 AdaIN + 局部交叉注意力 U-Net）与 PP-OCRv6 离线 OCR；重做桌面工作区与移动端导航，补充手写撤销/重做/防抖/格线，照片低置信度复核筛选，AI 参考字可视化与可持久化笔画阈值，微调居中/适配/方向键微调，导出前覆盖就绪度与部件推广覆盖环。
 
-- 版本：`0.6.0`（Android versionCode 6）
+- 版本：`0.6.0`（Android versionCode 6，iOS build 6）
 - 主程序许可：**MITNC-1.1**（MIT + No Capture，详见 `LICENSE`；**不是**禁止商用的 NC 条款）
-- 仓库地址：<https://github.com/A-A-RON01/inkfont-studio>（公开仓库；`0.5.0` 已推送；**`0.6.0` 本地完成构建与验证，等待确认后推送**）
+- 仓库地址：<https://github.com/A-A-RON01/inkfont-studio>（公开仓库；`0.6.0` 已推送并发布）
+- GitHub Release：[v0.6.0](https://github.com/A-A-RON01/inkfont-studio/releases/tag/v0.6.0)（macOS Apple Silicon / Intel、iOS 未签名 IPA、iOS Simulator）
 - 离线缓存：Service Worker `inkfont-shell-v9` 预缓存 27 项（含 OCR 21 MB + 神经模型 2.37 MB + ORT WASM + 完整 IDS）
 
 ## 一、0.6.0 改了什么（针对“大幅提高使用体验、精准度、UI”）
@@ -36,7 +37,7 @@
 | 需求 | 状态 | 实现 / 验证 |
 |---|---|---|
 | 中英文、数字及其他主流字体 | ✅ | 字符集含 GB2312（6,763 字）、GBK（21,886 字）、CJK、拉丁、标点、假名与自定义字符；导出 TTF/WOFF 使用纯 JS TrueType + GSUB 构建器 |
-| Android / iOS / Windows | ✅ Android / ⚠️ Windows 便携版 / ⚠️ iOS 需 macOS 构建 | Android APK 已编译；Windows x64 便携版已组装；iOS 的 Capacitor 工程与 GitHub Actions 工作流已准备，但本机为 Linux 无 Xcode/macOS，无法签名编译 IPA（如实说明） |
+| Android / iOS / Windows / macOS | ✅ Android / ✅ macOS（arm64 + x86_64）/ ⚠️ iOS 未签名构建 / ⚠️ Windows 便携版 | Android APK、macOS `.app`（Apple Silicon + Intel）与 iOS 未签名 IPA / Simulator 包均由 GitHub Actions macOS runner 编译；iOS 真机安装需用自有 Apple ID 重签；Windows x64 便携版已组装但未做真机验证 |
 | 数位板 / Apple Pencil / 安卓笔压感 | ✅ | 手写画布监听 Pointer Events 的 `pressure`（Apple Pencil / 安卓笔 / 数位板、鼠标无压感时平滑回退），压力驱动笔宽、笔锋与运笔速度系数；支持硬笔/毛笔/马克笔与笔画方向修正 |
 | 照片导入、识别为对应字体并形成字形 | ✅ | 网格 / 自动连通域切分；内置 PP-OCRv6 单字识别（离线 WASM）；低置信度高亮、筛选与逐格校对后自动矢量化描摹导入 |
 | 手动微调 / 修改 | ✅ | 「微调管理」可移动、缩放、旋转、居中、适配字号、方向键微调、增删笔画、反转笔画方向、改部件位置 |
@@ -59,6 +60,10 @@
 | Linux x64 桌面版（工作区） | `inkfont-studio/dist/desktop/InkFontStudio/InkFontStudio` | PyInstaller COLLECT 目录；`--no-window --port 8898` 可做服务冒烟；默认打开离线 UI |
 | 0.6.0 README | `InkFont-Studio-0.6.0-README.md` | 本文件副本 |
 | UI 对比图 | `InkFont-Studio-0.6.0-comparison.png` | 0.5.0 / 0.6.0 桌面与移动端对比 |
+| macOS Apple Silicon | [InkFontStudio-0.6.0-macOS-arm64.zip](https://github.com/A-A-RON01/inkfont-studio/releases/download/v0.6.0/InkFontStudio-0.6.0-macOS-arm64.zip) | 约 102 MB；解压后运行 `InkFont Studio.app`（M 系列芯片） |
+| macOS Intel | [InkFontStudio-0.6.0-macOS-x86_64.zip](https://github.com/A-A-RON01/inkfont-studio/releases/download/v0.6.0/InkFontStudio-0.6.0-macOS-x86_64.zip) | 约 124 MB；解压后运行 `InkFont Studio.app`（Intel Mac） |
+| iOS 未签名 IPA | [InkFontStudio-0.6.0-ios-unsigned.ipa](https://github.com/A-A-RON01/inkfont-studio/releases/download/v0.6.0/InkFontStudio-0.6.0-ios-unsigned.ipa) | 真机 arm64 未签名包；需用 Xcode / Sideloadly / AltStore + 自有 Apple ID 重签后安装 |
+| iOS Simulator | [InkFontStudio-0.6.0-ios-simulator.zip](https://github.com/A-A-RON01/inkfont-studio/releases/download/v0.6.0/InkFontStudio-0.6.0-ios-simulator.zip) | 解压得到 `App.app`，可用 `xcrun simctl install booted App.app` 安装到已启动的模拟器 |
 
 ### 1. 任意静态托管 / PWA
 
@@ -87,9 +92,15 @@ cd android && ./gradlew assembleDebug --no-daemon
 
 ### 3. Windows（便携版）/ macOS
 
-解压 `InkFontStudio-0.6.0-windows-x64-portable.zip`，双击 `启动 InkFont Studio.cmd`。目录结构：`python/`（官方 Python 3.12.10 embeddable + `Lib/site-packages` 中已解包的 win_amd64 轮子）、`desktop/launcher.py`、`fontstudio/`、`web/`（含全部离线模型）。没有打包 `pywebview`，因此无原生窗口时自动使用系统默认浏览器显示本机界面。
+**Windows**：解压 `InkFontStudio-0.6.0-windows-x64-portable.zip`，双击 `启动 InkFont Studio.cmd`。目录结构：`python/`（官方 Python 3.12.10 embeddable + `Lib/site-packages` 中已解包的 win_amd64 轮子）、`desktop/launcher.py`、`fontstudio/`、`web/`（含全部离线模型）。没有打包 `pywebview`，因此无原生窗口时自动使用系统默认浏览器显示本机界面。Windows 便携版为 Linux 上组装，未在 Windows 真机运行验证。
 
-> 本机是 Linux，无法运行或交叉编译 PyInstaller 的 Windows EXE；Windows 便携版为 Linux 上组装，未在 Windows 真机运行验证。仓库的 `.github/workflows/build-desktop.yml` 可在 Windows runner 生成原生 `InkFontStudio.exe`。
+**macOS**：从 [v0.6.0 Release](https://github.com/A-A-RON01/inkfont-studio/releases/tag/v0.6.0) 下载对应架构的 zip（`arm64` 或 `x86_64`），解压后运行 `InkFont Studio.app`。应用未做 Developer ID 签名与公证，首次打开需右键 → 打开，或执行：
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/InkFont Studio.app"
+```
+
+macOS 版由 `.github/workflows/build-macos-ios.yml` 在 GitHub Actions 的 `macos-15` / `macos-15-intel` runner 上用 PyInstaller `BUNDLE` 构建，并在打包前通过内置离线 HTTP 引擎冒烟测试。
 
 ### 4. Linux 桌面版
 
@@ -102,12 +113,23 @@ cd android && ./gradlew assembleDebug --no-daemon
 
 ### 5. iOS
 
-本机无法编译 IPA。仓库内有 Capacitor iOS 工程配置、`scripts/patch_capacitor_native.py` 与 `.github/workflows/build-ios.yml`；在 macOS + Xcode 执行：
+`v0.6.0` Release 提供两份构建产物：
+
+- `InkFontStudio-0.6.0-ios-unsigned.ipa`：真机 arm64、Release、未签名（`CODE_SIGNING_ALLOWED=NO`）。仓库不包含 Apple Developer 证书/描述文件，因此安装前需用你自己的 Apple ID 重签（例如 Sideloadly / AltStore，或在 Xcode 中打开工程选择你的 Team 后 Run）。
+- `InkFontStudio-0.6.0-ios-simulator.zip`：模拟器 Release 构建，解压后 `xcrun simctl install booted App.app`。
+
+从源码重建（在 macOS + Xcode 上）：
 
 ```bash
-python3 scripts/sync_mobile.py && cd mobile && npm install && npx cap add ios && npx cap sync ios
-npx cap open ios
+python3 scripts/sync_mobile.py
+cd mobile && npm ci && npx cap add ios && npx cap sync ios
+python3 ../scripts/patch_capacitor_native.py
+cd ios/App && pod install
+xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos \
+  -derivedDataPath build-device CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 ```
+
+若需要 App Store / TestFlight 正式签名，在 GitHub 仓库 Secrets 配置 `IOS_CERTIFICATE_P12`、`IOS_CERTIFICATE_PASSWORD`、`IOS_PROVISIONING_PROFILE` 与 `IOS_TEAM_ID` 后，可把上述命令改为 `-allowProvisioningUpdates` 并导入证书；当前 Release 未包含已签名 IPA。
 
 ## 四、常见工作流
 
@@ -148,6 +170,8 @@ npx cap open ios
 - **Android**：`./gradlew assembleDebug --no-daemon` BUILD SUCCESSFUL；`aapt dump badging` 显示 `versionName='0.6.0' versionCode='6'`；`apksigner verify` v1/v2 通过；APK 内 `assets/public/index.html` 版本 0.6.0，模型/OCR 资产完整。
 - **Linux 桌面**：PyInstaller 重新构建并冒烟（见下）；冻结程序 `--no-window --port 8898`，`/api/info` 返回 `0.6.0`。
 - **Windows 便携版**：替换为 0.6.0 的 `web/`、`fontstudio/`、`desktop/` 与文档后重新压缩；**未在 Windows 真机运行**。
+- **macOS**：GitHub Actions `Build macOS & iOS` #3 通过；arm64 与 x86_64 `.app` 均完成 PyInstaller 构建与离线健康检查 `/api/health`，分别上传 `InkFontStudio-macOS-arm64`（102 MB）与 `InkFontStudio-macOS-x86_64`（124 MB）。
+- **iOS**：同一工作流通过 Xcode workspace 构建 Release `iphoneos` 未签名 IPA 与 `iphonesimulator` App，打包为 `InkFontStudio-iOS` artifact（49.2 MB），版本 `0.6.0` / build `6`。**未在 iOS 真机运行，需用户重签后安装**。
 
 ## 八、目录结构
 
@@ -174,7 +198,7 @@ inkfont-studio/
 
 ## 九、已知边界（如实说明）
 
-1. **iOS**：无 macOS/Xcode，本轮无法编译签名 IPA；仅提供 Capacitor iOS 工程配置与 CI 工作流。
+1. **iOS 签名**：已编译未签名 IPA 与 Simulator 包，但仓库没有 Apple Developer 证书与 Provisioning Profile，因此没有可直接安装的签名 IPA，也没有上架 App Store/TestFlight；真机需自行重签。未在 iOS 真机运行验证。
 2. **Windows 客户端形态**：当前交付为便携版（`启动 InkFont Studio.cmd` + 内置 Python 运行时，自动打开默认浏览器），**不是** PyInstaller 单文件 EXE；且未在 Windows 真机运行验证。
 3. **神经网络风格迁移质量**：沿用 0.5.0 模型（548,013 参数、128×128），10 个留出字体公平对比 IoU 0.3759（旧 0.4.0 为 0.3325）、MAE 0.2045；对极细连笔/草书（Dancing Script、Long Cang）仍会偏粗或丢失连接；约 1/200 字塌缩回退参数化风格。它只迁移风格，不改变内容字结构。
 4. **OCR 精准度**：PP-OCRv6 离线模型对清晰手写样张 6/6；严重连笔、低对比照片仍需人工核对，本轮通过低置信度高亮/筛选/Enter 流程降低漏检风险，未替换模型。
