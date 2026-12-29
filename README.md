@@ -8,8 +8,9 @@
 
 - 版本：`0.7.0`（Android versionCode 7，iOS build 7）
 - 主程序许可：**MITNC-1.1**（MIT + No Capture，详见 `LICENSE`；**不是**禁止商用的 NC 条款）
-- 仓库地址：<https://github.com/A-A-RON01/inkfont-studio>（公开仓库；`0.6.0` 已推送并发布，`0.7.0` 多语言改动已在工作区完成、待确认发布）
-- GitHub Release（最近已发布）：[v0.6.0](https://github.com/A-A-RON01/inkfont-studio/releases/tag/v0.6.0)（macOS Apple Silicon / Intel、iOS 未签名 IPA、iOS Simulator）
+- 仓库地址：<https://github.com/A-A-RON01/inkfont-studio>（公开仓库；`0.7.0` 已推送并发布）
+- GitHub Release（最新）：[v0.7.0](https://github.com/A-A-RON01/inkfont-studio/releases/tag/v0.7.0)（macOS Apple Silicon / Intel、iOS 未签名 IPA、iOS Simulator）
+- 历史版本：[v0.6.0](https://github.com/A-A-RON01/inkfont-studio/releases/tag/v0.6.0)
 - 离线缓存：Service Worker `inkfont-shell-v10` 预缓存 29 项（含 OCR 21 MB + 神经模型 2.37 MB + ORT WASM + 完整 IDS + 多语言数据）
 
 ## 〇、0.7.0 多语言能力
@@ -195,7 +196,7 @@ xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk ip
 - **布局修复**：英文/韩文侧栏导航不拆词、目标字标签水平显示、`GB2312 · 0 / 7808 chars (0%)` 不再出现单字误译；截图覆盖 1440×960 桌面与 390×844 移动端。
 - **字符集计数核对**：13 个字符集 Python 与 `web/offline/charsets.js` 一致（见上表与 `fontstudio/charsets.py`）。
 - **后端回归**：`python3 -m pytest -q tests` → **22 passed, 1 warning**。
-- **尚未做**：0.7.0 的 Android / macOS / iOS / Windows 构建与 Release 尚未重跑（待确认后再走 GitHub Actions）。
+- **0.7.0 构建与发布**：GitHub Actions `Build macOS & iOS` 运行成功（macOS arm64、macOS x86_64、iOS 未签名 IPA + Simulator）；`v0.7.0` Release 资产见 GitHub Release。
 
 ### 0.6.0 基线实测
 
