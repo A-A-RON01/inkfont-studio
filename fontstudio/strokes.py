@@ -69,12 +69,19 @@ def signed_area(poly) -> float:
 
 def _clean_points(points, default_pressure=0.5):
     out = []
-    for p in points or []:
-        if len(p) >= 2:
-            x = float(p[0])
-            y = float(p[1])
-            pr = float(p[2]) if len(p) > 2 and p[2] is not None else default_pressure
-            out.append((x, y, clamp(pr, 0.0, 1.0)))
+    if not isinstance(points, (list, tuple)):
+        return out
+    for p in points[:4096]:
+        if isinstance(p, (list, tuple)) and len(p) >= 2:
+            try:
+                x = float(p[0])
+                y = float(p[1])
+                pr = float(p[2]) if len(p) > 2 and p[2] is not None else default_pressure
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(pr)):
+                continue
+            out.append((clamp(x, -5.0, 6.0), clamp(y, -5.0, 6.0), clamp(pr, 0.0, 1.0)))
     return out
 
 
@@ -90,7 +97,8 @@ def stroke_to_polygon(stroke: dict, brush: str = "pen") -> list[list[float]] | N
     """
     brush = clean_brush(brush)
     pts = _clean_points(stroke.get("points"))
-    base = float(stroke.get("width", 0.07) or 0.07)
+    from .validation import clean_width
+    base = clean_width(stroke.get("width", 0.07))
     if not pts:
         return None
 
@@ -208,11 +216,13 @@ def apply_variant_transform(contours, tr: dict | None):
     """Apply user fine-tuning transform: scale, rotate (deg), translate."""
     if not tr or not contours:
         return contours
-    sx = float(tr.get("sx", 1.0) or 1.0)
-    sy = float(tr.get("sy", 1.0) or 1.0)
-    dx = float(tr.get("dx", 0.0) or 0.0)
-    dy = float(tr.get("dy", 0.0) or 0.0)
-    rot = math.radians(float(tr.get("rot", 0.0) or 0.0))
+    from .validation import clean_transform
+    tr = clean_transform(tr) or {}
+    sx = tr.get("sx", 1.0)
+    sy = tr.get("sy", 1.0)
+    dx = tr.get("dx", 0.0)
+    dy = tr.get("dy", 0.0)
+    rot = math.radians(tr.get("rot", 0.0))
     if abs(sx - 1) < 1e-9 and abs(sy - 1) < 1e-9 and abs(dx) < 1e-9 and abs(dy) < 1e-9 and abs(rot) < 1e-9:
         return contours
     c, s = math.cos(rot), math.sin(rot)

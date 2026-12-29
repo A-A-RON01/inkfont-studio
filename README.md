@@ -2,16 +2,39 @@
 
 把亲手写的字变成可安装的电脑字体：支持中英文、数字、假名、韩文、西里尔、希腊与欧洲语字符集，支持数位板 / Apple Pencil / 安卓笔压感，照片 OCR 识别成字并矢量化，手动微调，少量手写通过 **IDS 部首位置形态推广 + 少样本神经网络风格迁移** 补全字库，一字多形随机（`rand` / `calt`），并保留笔画方向与笔锋动态。
 
-**0.7.0 是多语言版（完全离线）**：① 界面本地化：内置简体中文、繁體中文、English、한국어、Español、Français、Deutsch、Русский 共 8 种，并提供「自定义语言」编辑器（导入/导出 JSON 模板、离线保存、刷新持久化），可让作者接入任意语种；② 字体与字符集扩展：新增拉丁扩展、西里尔、希腊、日文（JIS X 0208 汉字 + 假名）、韩文（KS X 1001 音节 + 字母）、欧洲综合 6 个字符集，共 13 个可选字符集；③ 界面与 OCR / 字符集提示、动态文案均随语言切换，Service Worker 缓存升级到 `inkfont-shell-v10`。
+**0.8.0 是安全审核与创作工具增强版（完全离线、MITNC-1.1）**：① 本地服务安全加固（Origin/Host 校验防 CSRF 与 DNS rebinding、可选 Token 鉴权、请求体上限）；② 图片解压炸弹与网格切分 DoS 防护、全链路参数与轮廓清洗、TTF 轮廓 int16 溢出与 `upm` 设置生效修复；③ 并发写锁 + 原子写入 + `.bak` 回退保护；④ 四项新功能：工程备份/恢复/重命名、手写参考底字、实时字样试排室、缺字清单与整库书写队列（20000 字上限 + 窗口化渲染）；⑤ 深度修复离线 `coverage` 参数错位、离线笔画方向反转 404、IndexedDB 写失败静默丢字、斜杠 `/` 字符无法保存等核心缺陷。
+
+**0.7.0 引入了多语言与扩展字符集能力**：：① 界面本地化：内置简体中文、繁體中文、English、한국어、Español、Français、Deutsch、Русский 共 8 种，并提供「自定义语言」编辑器（导入/导出 JSON 模板、离线保存、刷新持久化），可让作者接入任意语种；② 字体与字符集扩展：新增拉丁扩展、西里尔、希腊、日文（JIS X 0208 汉字 + 假名）、韩文（KS X 1001 音节 + 字母）、欧洲综合 6 个字符集，共 13 个可选字符集；③ 界面与 OCR / 字符集提示、动态文案均随语言切换，Service Worker 缓存升级到 `inkfont-shell-v10`。
 
 **0.6.0 是使用体验、精准度与 UI 升级版（完全离线）**：沿用 0.5.0 重新训练并通过公平评测的神经网络模型（128×128、多尺度 AdaIN + 局部交叉注意力 U-Net）与 PP-OCRv6 离线 OCR；重做桌面工作区与移动端导航，补充手写撤销/重做/防抖/格线，照片低置信度复核筛选，AI 参考字可视化与可持久化笔画阈值，微调居中/适配/方向键微调，导出前覆盖就绪度与部件推广覆盖环。
 
-- 版本：`0.7.0`（Android versionCode 7，iOS build 7）
+- 版本：`0.8.0`（Android versionCode 8，iOS build 8；最新 Release 记录见下文 0.7.0 发版历史）
 - 主程序许可：**MITNC-1.1**（MIT + No Capture，详见 `LICENSE`；**不是**禁止商用的 NC 条款）
 - 仓库地址：<https://github.com/A-A-RON01/inkfont-studio>（公开仓库；`0.7.0` 已推送并发布）
 - GitHub Release（最新）：[v0.7.0](https://github.com/A-A-RON01/inkfont-studio/releases/tag/v0.7.0)（macOS Apple Silicon / Intel、iOS 未签名 IPA、iOS Simulator）
 - 历史版本：[v0.6.0](https://github.com/A-A-RON01/inkfont-studio/releases/tag/v0.6.0)
 - 离线缓存：Service Worker `inkfont-shell-v10` 预缓存 29 项（含 OCR 21 MB + 神经模型 2.37 MB + ORT WASM + 完整 IDS + 多语言数据）
+
+## 〇、0.8.0 安全审核、实用新功能与深度修复
+
+### 1. 四项新功能
+
+- **工程备份 / 恢复 / 重命名**（侧栏项目栏「⋯」按钮）：导出完整 `.inkfont.json` 工程（包含每一笔原始笔画、压感、笔顺方向、全部变体与项目设置，而不只是编译后的 TTF 轮廓）；从 JSON 恢复时强制分配**新项目 ID** 绝不覆盖现有项目，并做全字段清洗，重名时自动追加「副本」「副本 2」便于区分；移动端支持调用系统分享面板直接「存储到文件」。接口：`GET /api/projects/{pid}/export`、`POST /api/projects/import`（服务端与纯离线 IndexedDB 引擎均支持）。
+- **手写参考底字**：手写画布上方新增开关、深浅（浓度 6%–40%）与宋体 / 黑体 / 楷体风格选择，在半透明米字格下显示当前字的参考字形便于临摹间架结构；偏好保存在本地，切换项目不丢失。
+- **实时字样试排室（顶栏「字样预览」）**：不生成 TTF，直接用手写轮廓实时排版，验证整段文字的视觉效果与「一字多形」随机变体。支持横排（固定 1600px 宽自动折行）与**传统竖排（从右到左列排，满列自动折列且不漏字）**、10 种语言示例文本、字号/字距/行距调节、未写字虚线框（空格不标框）与浅色占位、宣纸米白 / 纯白 / 墨底反白三种纸张底色，一键导出高清 PNG。
+- **缺字清单与整库书写队列**（导出页「导出范围覆盖检查」卡片）：下载缺字清单 `.txt`（带注释头）、一键「去手写未写字 →」、从 `.txt`/`.json` 导入自定义字符清单到书写队列（忽略 `#` 注释行并去重）。修复「载入未写字」原先最多只载入 50 字的截断问题，队列上限提升至 **20000 字**，并对队列 chips 做窗口化渲染（当前字前后窗口，数千字队列在手机上也不卡顿）。
+
+### 2. 安全与可靠性审核修复摘要
+
+- **本地服务安全**（`fontstudio/security.py`）：移除 `CORS allow_origins=["*"]`，默认仅放行回环来源、`capacitor://localhost` 等 App 容器来源与 `INKFONT_ALLOWED_ORIGINS`；回环监听时强制校验 `Host` 防 DNS rebinding；支持 `INKFONT_API_TOKEN` 令牌鉴权与 `INKFONT_MAX_BODY_MB` 请求体大小限制（默认 64 MB）；API 响应统一 `cache-control: no-store`。
+- **DoS 与输入边界**：照片网格 `rows`/`cols` 限 1–200 且总格数 ≤ 10000（消除除零 500 与超大网格 OOM）；解码前解析图片头部像素数，超过 4000 万像素直接拒绝防解压炸弹，超大图等比缩至长边 2400 保证切分 bbox 与轮廓坐标系一致；每项目服务端上传缓存限 10 张。所有笔画/轮廓/变换参数过滤 `NaN`/`Infinity` 并限制范围。
+- **字体构建正确性**：TTF `upm` 真实读取项目设置（256–4096，Python 与离线 JS 双端），`head`/`hhea`/`OS/2` 指标随 `upm` 比例设置，点坐标约束防止 `glyf` 16 位 delta 溢出回绕损坏字形。
+- **存储并发与离线落盘**：后端项目级可重入锁 + `mutate_project` 原子读改写 + `.bak` 自动回退；删除项目同时清理字体目录。离线 IndexedDB 写入失败明确抛错不再静默丢字、同项目串行写入、删除失败不再导致刷新后项目“复活”。
+- **核心功能 bug 修复**：
+  - 离线 `/coverage` 路由误把正则捕获的项目 ID（`m[1]`）当成 `charset` 传入统计函数，导致离线「载入未写字」只载入项目 ID 里的几个字母（如 `p1a6890bd`）、覆盖进度统计全错——已修复并加严格防回归测试。
+  - 离线 `/variants/{vid}/reverse` 条件嵌套错误导致「反转笔画方向」永远 404——已拆出独立路由分支并实测通过。
+  - 斜杠 `/` 字符在 URL 路径中变成路径分隔符导致手写保存返回 405——前后端与离线引擎统一支持 `/` 二次编码与单字符安全解码，`/`、`%`、`\`、`?` 均可正常建档与导出。
+  - 多语言自动翻译跳过单字符文本节点（仅显式 `data-i18n` 可翻译单字），彻底防止部首按钮、字格标签误撞词典被替换。
 
 ## 〇、0.7.0 多语言能力
 
@@ -20,7 +43,7 @@
 - 顶栏右侧语言下拉：`简体中文`、`繁體中文`、`English`、`한국어`、`Español`、`Français`、`Deutsch`、`Русский`，首次访问按 `localStorage → navigator.language → 中文/英文` 自动选择，切换即时生效并记忆。
 - 覆盖侧栏导航、顶部状态栏、手写/照片识别/部件推广/AI 补全/微调/导出 6 个页面、全部弹窗、占位符、按钮 title/aria-label、动态状态提示；字符集名称与 OCR 说明也随语言更新。
 - **自定义语言**：下拉选「+ 自定义语言」，填写语言名与 2–12 位代码（如 `it` / `pt` / `ja`），编辑 `{中文源串: 译文}` JSON；支持下载模板、导入 JSON、编辑已有自定义语言、删除，保存于 `localStorage['inkfont.customLangs']`，刷新后仍生效；空译文自动回退英文。
-- 中文源串共 576 条 × 7 个目标语言；技术术语人工校准，长帮助段落为离线 Argos Translate 草稿 + 术语表覆盖（简体→英文→各语种），不联网、无外部服务。
+- 中文源串共 657 条 × 7 个目标语言；技术术语人工校准，长帮助段落为离线 Argos Translate 草稿 + 术语表覆盖（简体→英文→各语种），不联网、无外部服务。
 
 ### 2. 字体字符集与 OCR 说明
 
@@ -174,7 +197,7 @@ xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk ip
 - `ids.js`：完整 IDS 解析、位置感知部首选择与部件借用合成。
 - `geom.js` / `font.js`：轮廓布尔/仿射、TTF/WOFF 构建、GSUB `rand`/`calt`。
 - `charsets.js`：GB2312 / GBK / CJK / 拉丁 / 拉丁扩展 / 西里尔 / 希腊 / 日文 / 韩文 / 欧洲综合 / 标点 / 假名 / 自定义字符集（`scripts/gen_charsets_js.py` 从 `fontstudio/charsets.py` 生成）。
-- `i18n.js` / `i18n-data.js`：离线 DOM i18n 引擎（精确匹配 + `{0}` 模板 + MutationObserver 动态翻译 + `data-i18n`）与 576 条源串 × 7 语种词典；支持自定义语言 JSON。
+- `i18n.js` / `i18n-data.js`：离线 DOM i18n 引擎（精确匹配 + `{0}` 模板 + MutationObserver 动态翻译 + `data-i18n`）与 657 条源串 × 7 语种词典；支持自定义语言 JSON。
 
 可选 Python 后端（`fontstudio/`）使用相同模型与预处理；`fontstudio/stylefill.py::_neural_threshold` 与 JS 端保持同一项目设置语义。
 
@@ -186,8 +209,21 @@ xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk ip
 | `INKFONT_IDS_FILE` | 指定 IDS 表（默认自动定位 `web/offline/ids.tsv`） |
 | `INKFONT_RUNTIME` | 运行时目录（项目/上传/临时文件） |
 | `INKFONT_AI_BASE_URL` / `INKFONT_AI_API_KEY` / `INKFONT_AI_MODEL` | 可选外部字形生成模型端点（默认关闭） |
+| `INKFONT_API_TOKEN` | 可选 API 访问令牌；设置后 `/api/*`（`/api/health` 除外）须携带 `Authorization: Bearer <token>` 或 `X-InkFont-Token` |
+| `INKFONT_ALLOWED_ORIGINS` | 额外允许的跨域来源列表（英文逗号分隔；`/` 开头接口之外的非本机网页默认 403） |
+| `INKFONT_ENFORCE_LOCAL_HOST` | 设为 `1` 时强制校验 `Host` 为回环地址（防 DNS rebinding；`desktop/launcher.py` 在回环监听时自动开启） |
+| `INKFONT_MAX_BODY_MB` | 单次 API 请求体上限（MB，范围 8–512，默认 64） |
 
-## 七、测试与验证记录（0.7.0 多语言实测 + 0.6.0 基线）
+桌面启动器令牌用法：`python3 desktop/launcher.py --token`（自动生成随机令牌并打开带 `?token=` 的本机地址）；局域网共享部署 `python3 desktop/launcher.py --host 0.0.0.0 --token 你的密钥`（强烈建议设置强令牌，不要把无鉴权端口直接暴露到公网）。
+
+## 七、测试与验证记录（0.8.0 实测 + 0.7.0 / 0.6.0 基线）
+
+### 0.8.0 审核与端到端验收
+
+- **后端 + Node 离线引擎测试**：`python3 -m pytest -q tests` → **35 passed**（含 Origin/Host/Token 拦截、请求体上限、图片解压炸弹伪造头拦截、网格参数边界、16 线程并发写零丢失、备份恢复清洗与重名避让、TTF `upm` 与轮廓坐标 fontTools 结构校验、Node 离线 `upm` 生成 TTF 校验、离线 `coverage` 字库参数与竖排零吞字纯函数回归、真实 uvicorn 下 `/`、`%` 字符保存）。
+- **真实浏览器端到端验收**：`python3 scripts/e2e_smoke.py`（Playwright + Chromium，独立临时运行目录）覆盖：真实 HTTP socket 恶意 Origin/`null`/非法 Host 全返回 403；纯离线模式手写保存、参考底字像素验证、重命名/备份下载/清洗恢复为新项目、试排室横排（1600px 宽）与竖排 PNG 导出校验 IHDR、缺字清单下载/导入、GB2312「载入未写字」一次正确载入数千汉字（实测 6823 个未写汉字）且 DOM 按钮数窗口化在 301 个以内、离线反转笔画方向、英文与繁体中文切换新弹窗完整翻译、Service Worker 真断网刷新后数据与新模块存活、服务器模式导出/导入往返，全程 **0 未捕获 JS 异常**。
+- **词典完整性**：657 条源串 × 7 个目标语言 0 缺失，`{0}`/`{1}` 占位符与源串逐一一致；词典生成脚本 `scripts/i18n_build.py` 与人工校准术语表 `scripts/i18n_overrides.json` 已入库。
+
 
 ### 0.7.0 多语言验收
 

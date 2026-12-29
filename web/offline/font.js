@@ -53,17 +53,29 @@
   }
 
   /* -------------------------- glyph outline → glyf ------------------------ */
+  function cleanUpm(value) {
+    const n = parseInt(value, 10);
+    return Number.isFinite(n) ? Math.max(256, Math.min(4096, n)) : 1000;
+  }
   function cleanContours(contours, upm) {
+    upm = cleanUpm(upm || 1000);
+    // Keep every point within [-2*upm, 3*upm] so adjacent deltas never exceed
+    // 5*upm (<= 20480 at upm=4096), safely inside signed int16 for TrueType glyf.
+    const lo = -2 * upm, hi = 3 * upm;
     const out = [];
     let maxPts = 0;
-    for (const contour of contours || []) {
+    const list = Array.isArray(contours) ? contours.slice(0, 256) : [];
+    for (const contour of list) {
+      if (!Array.isArray(contour)) continue;
       const pts = [];
-      for (const p of contour || []) {
+      const raw = contour.slice(0, 2000);
+      for (const p of raw) {
         if (!p || p.length < 2) continue;
         const x = Math.round(Number(p[0]) * upm), y = Math.round(Number(p[1]) * upm);
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        const cx = Math.max(lo, Math.min(hi, x)), cy = Math.max(lo, Math.min(hi, y));
         const q = pts[pts.length - 1];
-        if (!q || q[0] !== x || q[1] !== y) pts.push([x, y]);
+        if (!q || q[0] !== cx || q[1] !== cy) pts.push([cx, cy]);
       }
       if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
       if (pts.length < 3) continue;
@@ -337,18 +349,21 @@
     return w.out();
   }
 
-  function buildHead(xMin, yMin, xMax, yMax) {
+  function buildHead(xMin, yMin, xMax, yMax, upm) {
+    upm = cleanUpm(upm || 1000);
     const w = new Writer(54);
     const now = Math.floor((Date.now() / 1000) + 2082844800); // seconds since 1904-01-01
     w.u32(0x00010000); w.u32(0x00010000); w.u32(0); w.u32(0x5F0F3CF5);
-    w.u16(3); w.u16(1000);
+    w.u16(3); w.u16(upm);
     w.u32(0); w.u32(now); w.u32(0); w.u32(now);
     w.i16(Math.max(-32768, Math.min(32767, xMin))); w.i16(Math.max(-32768, Math.min(32767, yMin)));
     w.i16(Math.max(-32768, Math.min(32767, xMax))); w.i16(Math.max(-32768, Math.min(32767, yMax)));
     w.u16(0); w.u16(3); w.i16(2); w.i16(1); w.i16(0);
     return w.out();
   }
-  function buildHhea(metrics, bboxes) {
+  function buildHhea(metrics, bboxes, upm) {
+    upm = cleanUpm(upm || 1000);
+    const i16c = (v) => Math.max(-32768, Math.min(32767, Math.round(v || 0)));
     let advMax = 0, minLsb = 32767, minRsb = 32767, maxExtent = -32768;
     for (let i = 0; i < metrics.length; i++) {
       const [adv, lsb] = metrics[i], b = bboxes[i] || { xMin: 0, xMax: 0 };
@@ -363,8 +378,8 @@
     if (minRsb === 32767) minRsb = 0;
     if (maxExtent === -32768) maxExtent = 0;
     const w = new Writer(36);
-    w.u32(0x00010000); w.i16(880); w.i16(-120); w.i16(0);
-    w.u16(advMax); w.i16(minLsb); w.i16(minRsb); w.i16(maxExtent);
+    w.u32(0x00010000); w.i16(Math.round(upm * 0.88)); w.i16(-Math.round(upm * 0.12)); w.i16(0);
+    w.u16(Math.max(0, Math.min(65535, Math.round(advMax)))); w.i16(i16c(minLsb)); w.i16(i16c(minRsb)); w.i16(i16c(maxExtent));
     w.i16(1); w.i16(0); w.i16(0);
     w.i16(0); w.i16(0); w.i16(0); w.i16(0);
     w.i16(0); w.u16(metrics.length);
@@ -377,9 +392,10 @@
     w.u16(0); w.u16(0); w.u16(0);
     return w.out();
   }
-  function buildOS2(avgWidth, firstCp, lastCp) {
+  function buildOS2(avgWidth, firstCp, lastCp, upm) {
+    upm = cleanUpm(upm || 1000);
     const w = new Writer(96);
-    w.u16(3); w.i16(avgWidth); w.u16(400); w.u16(5); w.u16(4);
+    w.u16(3); w.i16(Math.max(-32768, Math.min(32767, Math.round(avgWidth || 0)))); w.u16(400); w.u16(5); w.u16(4);
     for (let i = 0; i < 10; i++) w.i16(0); // subscript/superscript/strikeout metrics
     w.i16(0); // sFamilyClass
     for (let i = 0; i < 10; i++) w.u8(0); // panose
@@ -387,10 +403,10 @@
     w.tag('????');
     w.u16(0x0040); // fsSelection: REGULAR
     w.u16(firstCp); w.u16(lastCp);
-    w.i16(880); w.i16(-120); w.i16(0);
-    w.u16(880); w.u16(120);
+    w.i16(Math.round(upm * 0.88)); w.i16(-Math.round(upm * 0.12)); w.i16(0);
+    w.u16(Math.round(upm * 0.88)); w.u16(Math.round(upm * 0.12));
     w.u32(0); w.u32(0);
-    w.i16(500); w.i16(700);
+    w.i16(Math.round(upm * 0.5)); w.i16(Math.round(upm * 0.7));
     w.u16(0); w.u16(32); w.u16(1);
     return w.out();
   }
@@ -458,9 +474,10 @@
   async function buildFont(project, opts, db) {
     opts = opts || {};
     const settings = project.settings || {};
-    const upm = 1000;
-    const family = String(opts.family || settings.family || 'InkFont').trim() || 'InkFont';
-    const style = String(opts.style || settings.style || 'Regular').trim() || 'Regular';
+    const upm = cleanUpm(opts.upm != null ? opts.upm : settings.upm);
+    const cleanStr = (v, maxLen, def) => (typeof v === 'string' ? v.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, maxLen) || def : def);
+    const family = cleanStr(opts.family || settings.family, 64, 'InkFont');
+    const style = cleanStr(opts.style || settings.style, 32, 'Regular');
     const includeFallback = opts.include_fallback == null ? settings.fallback_enabled !== false : !!opts.include_fallback;
     const allowHybrid = opts.allow_hybrid == null ? includeFallback : !!opts.allow_hybrid;
     let styleFill = opts.style_fill == null ? settings.style_fill_enabled !== false : !!opts.style_fill;
@@ -469,7 +486,7 @@
     const variantsMax = Math.max(1, Math.min(8, parseInt(opts.variants_max || settings.variants_per_char || 3, 10) || 3));
     let chars;
     const charset = opts.charset || 'gb2312';
-    if (opts.custom_chars) chars = Array.from(new Set(Array.from(String(opts.custom_chars))));
+    if (opts.custom_chars) chars = Array.from(new Set(Array.from(String(opts.custom_chars)))).slice(0, 20000);
     else chars = Array.from((root.InkCharsets && root.InkCharsets.data[String(charset).toLowerCase()]) || String(charset));
 
     const glyphOrder = ['.notdef'];
@@ -638,10 +655,10 @@
     if (!cmapEntries.length) { firstCp = 0; lastCp = 0; }
 
     const tables = [
-      { tag: 'head', data: buildHead(fontBBox[0], fontBBox[1], fontBBox[2], fontBBox[3]) },
-      { tag: 'hhea', data: buildHhea(metrics, bboxes) },
+      { tag: 'head', data: buildHead(fontBBox[0], fontBBox[1], fontBBox[2], fontBBox[3], upm) },
+      { tag: 'hhea', data: buildHhea(metrics, bboxes, upm) },
       { tag: 'maxp', data: buildMaxp(glyphOrder.length, maxPoints, maxContours) },
-      { tag: 'OS/2', data: buildOS2(avgAdv, firstCp, lastCp) },
+      { tag: 'OS/2', data: buildOS2(avgAdv, firstCp, lastCp, upm) },
       { tag: 'hmtx', data: buildHmtx(metrics) },
       { tag: 'cmap', data: buildCmap(cmapEntries) },
       { tag: 'loca', data: loca.out() },
@@ -691,7 +708,7 @@
     if (typeof setTimeout === 'function') await new Promise((r) => setTimeout(r, 0));
   }
 
-  const api = { Writer, checksum, slug, encodeGlyf, buildCmap, buildGsub, assembleSfnt, makeWoff, buildFont, isCjk };
+  const api = { Writer, checksum, slug, cleanUpm, cleanContours, encodeGlyf, buildCmap, buildGsub, assembleSfnt, makeWoff, buildFont, isCjk };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.InkFontBuilder = api;
 })(typeof window !== 'undefined' ? window : globalThis);

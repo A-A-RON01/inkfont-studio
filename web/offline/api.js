@@ -12,7 +12,7 @@
   const VALID_POS = ['default', 'left', 'right', 'top', 'bottom', 'middle', 'inside', 'enclosing', 'overlay'];
   const state = {
     ready: false, loading: null, ids: null, mem: new Map(), db: null, dbFailed: false,
-    uploads: new Map(), fontUrls: [], base: null, version: '0.7.0',
+    uploads: new Map(), fontUrls: [], writeChains: new Map(), base: null, version: '0.8.0',
   };
 
   function nowSec() { return Date.now() / 1000; }
@@ -38,6 +38,77 @@
   }
   function cleanPosition(p) { return VALID_POS.includes(p) ? p : 'default'; }
   function cleanBrush(b) { return ['pen', 'brush', 'marker'].includes(b) ? b : 'pen'; }
+  function clampNum(v, lo, hi, d) { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; }
+  function cleanText(v, maxLen, d) {
+    if (typeof v !== 'string') return d || '';
+    const s = v.replace(/[\x00-\x1f\x7f-\x9f]/g, '').trim().slice(0, maxLen);
+    return s || d || '';
+  }
+  function cleanChar(v) {
+    if (typeof v !== 'string') return null;
+    const chars = Array.from(v).filter((c) => !'\r\n\t\x00'.includes(c));
+    if (chars.length !== 1) return null;
+    const cp = chars[0].codePointAt(0);
+    if (cp < 0x20 || cp === 0x7F || (cp >= 0xD800 && cp <= 0xDFFF)) return null;
+    return chars[0];
+  }
+  function cleanContours(contours) {
+    if (!Array.isArray(contours)) return [];
+    const out = [];
+    for (const c of contours.slice(0, 256)) {
+      if (!Array.isArray(c)) continue;
+      const pts = [];
+      let last = null;
+      for (const p of c.slice(0, 2000)) {
+        if (!Array.isArray(p) || p.length < 2) continue;
+        const x = Number(p[0]), y = Number(p[1]);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        const q = [Math.round(Math.max(-3, Math.min(4, x)) * 1e5) / 1e5, Math.round(Math.max(-3, Math.min(4, y)) * 1e5) / 1e5];
+        if (!last || q[0] !== last[0] || q[1] !== last[1]) { pts.push(q); last = q; }
+      }
+      if (pts.length >= 3) out.push(pts);
+    }
+    return out;
+  }
+  function cleanAdvance(v) {
+    if (v == null) return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(0.1, Math.min(3, n)) : null;
+  }
+  function cleanUpm(v, d) {
+    const n = parseInt(v, 10);
+    return Number.isFinite(n) ? Math.max(256, Math.min(4096, n)) : (d || 1000);
+  }
+  function cleanSettingsPatch(patch, base) {
+    const out = Object.assign(defaultSettings(), base || {});
+    if (!patch || typeof patch !== 'object') return out;
+    if ('family' in patch) out.family = cleanText(patch.family, 64, out.family);
+    if ('style' in patch) out.style = cleanText(patch.style, 32, out.style);
+    if ('fallback_font' in patch && (typeof patch.fallback_font === 'string' || patch.fallback_font == null)) {
+      out.fallback_font = cleanText(patch.fallback_font, 200, '') || null;
+    }
+    if ('upm' in patch) out.upm = cleanUpm(patch.upm, out.upm);
+    if ('variants_per_char' in patch) {
+      const n = parseInt(patch.variants_per_char, 10);
+      if (Number.isFinite(n)) out.variants_per_char = Math.max(1, Math.min(8, n));
+    }
+    if ('style_threshold' in patch) {
+      const n = Number(patch.style_threshold);
+      if (Number.isFinite(n)) out.style_threshold = Math.max(0.35, Math.min(0.65, n));
+    }
+    for (const k of ['synth_enabled', 'fallback_enabled', 'style_fill_enabled']) if (k in patch) out[k] = !!patch[k];
+    return out;
+  }
+  function cleanCustomChars(raw) {
+    if (raw == null) return '';
+    const s = typeof raw === 'string' ? raw : String(raw);
+    const out = [], seen = new Set();
+    for (const ch of Array.from(s)) {
+      if (/\s/.test(ch) || ch.codePointAt(0) < 0x20 || ch.codePointAt(0) === 0x7F) continue;
+      if (!seen.has(ch)) { seen.add(ch); out.push(ch); if (out.length > 20000) throw err(400, '自定义字符数超过上限 20000'); }
+    }
+    return out.join('');
+  }
   function cleanTransform(t) {
     t = t || {};
     const f = (v, d, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
@@ -45,13 +116,17 @@
   }
   function cleanStrokes(strokes, fallbackBrush) {
     const out = [];
-    for (const s of strokes || []) {
+    if (!Array.isArray(strokes)) return out;
+    for (const s of strokes.slice(0, 256)) {
       if (!s || typeof s !== 'object') continue;
       const pts = [];
-      for (const p of s.points || []) {
+      const rawPts = Array.isArray(s.points) ? s.points.slice(0, 4096) : [];
+      for (const p of rawPts) {
         if (Array.isArray(p) && p.length >= 2) {
           const x = Number(p[0]), y = Number(p[1]), pr = p.length > 2 && p[2] != null ? Number(p[2]) : 0.5;
-          if (Number.isFinite(x) && Number.isFinite(y)) pts.push([x, y, Number.isFinite(pr) ? Math.max(0, Math.min(1, pr)) : 0.5]);
+          if (Number.isFinite(x) && Number.isFinite(y)) {
+            pts.push([Math.round(Math.max(-3, Math.min(4, x)) * 1e5) / 1e5, Math.round(Math.max(-3, Math.min(4, y)) * 1e5) / 1e5, Number.isFinite(pr) ? Math.max(0, Math.min(1, pr)) : 0.5]);
+          }
         }
       }
       let w = Number(s.width); w = Number.isFinite(w) ? Math.max(0.005, Math.min(0.4, w)) : 0.07;
@@ -215,10 +290,72 @@
   }
   async function saveProject(p) {
     p.updated = nowSec();
-    state.mem.set(p.id, p);
-    try { await idbReq('readwrite', (s) => s.put(p)); } catch (e) {
-      // Keep working in memory but tell the caller storage is constrained.
-      if (e && /quota|space|存储/i.test(String(e.message || e))) throw err(507, '离线存储空间不足：请删除旧项目或减少自动字形数量后重试');
+    // Serialize writes per project so concurrent API calls cannot complete out of order.
+    const prev = state.writeChains.get(p.id) || Promise.resolve();
+    const next = prev.catch(() => {}).then(async () => {
+      const snapshot = clone(p);
+      try {
+        await idbReq('readwrite', (s) => s.put(snapshot));
+      } catch (e) {
+        const msg = String((e && (e.message || e)) || e);
+        const quota = /quota|space|存储空间|exceed/i.test(msg) || (e && e.name === 'QuotaExceededError');
+        throw err(quota ? 507 : 500, quota
+          ? '离线存储空间不足：请导出工程备份后清理旧项目'
+          : ('离线存储写入失败，本次修改未落盘（请立即导出备份）：' + (msg || '未知错误')));
+      }
+      state.mem.set(p.id, snapshot);
+      return snapshot;
+    });
+    state.writeChains.set(p.id, next);
+    try { await next; } finally { if (state.writeChains.get(p.id) === next) state.writeChains.delete(p.id); }
+    return p;
+  }
+  function backupProjectPayload(p) {
+    return { app: 'inkfont-studio', schema: 1, version: state.version, exported_at: nowSec(), project: clone(p) };
+  }
+  function importProjectFromPayload(raw) {
+    const src = raw && typeof raw === 'object' && raw.project && typeof raw.project === 'object' ? raw.project : raw;
+    if (!src || typeof src !== 'object' || Array.isArray(src)) throw err(400, '备份文件内容不是有效的项目对象');
+    if (src.glyphs != null && (typeof src.glyphs !== 'object' || Array.isArray(src.glyphs))) throw err(400, '备份中的 glyphs 格式不正确');
+    const entries = Object.entries(src.glyphs || {});
+    if (entries.length > 100000) throw err(400, '备份包含的字形数量超过上限');
+    const base = defaultSettings();
+    if (src.settings && typeof src.settings === 'object') {
+      Object.assign(base, src.settings);
+      if (src.settings.fallback_font && typeof src.settings.fallback_font !== 'string') base.fallback_font = null;
+    }
+    const settings = cleanSettingsPatch(base, defaultSettings());
+    // Re-apply full settings so non-patch defaults (synth flags etc.) survive.
+    for (const k of ['synth_enabled', 'fallback_enabled', 'style_fill_enabled']) if (k in base) settings[k] = !!base[k];
+    const p = newProject(cleanText(src.name, 80, '导入的字体项目'));
+    p.settings = settings;
+    p.meta = { schema: 1, offline: true, imported_from_backup: true };
+    for (const [key, entry] of entries) {
+      const ch = cleanChar(key);
+      if (!ch || !entry || !Array.isArray(entry.variants)) continue;
+      const vs = [];
+      const usedIds = new Set();
+      for (const rv of entry.variants.slice(0, 64)) {
+        if (!rv || typeof rv !== 'object') continue;
+        const strokes = cleanStrokes(rv.strokes, rv.brush);
+        const contours = cleanContours(rv.contours);
+        if (!strokes.length && !contours.length) continue;
+        let vid = cleanText(rv.id, 32, 'v' + (vs.length + 1));
+        if (usedIds.has(vid)) vid = ('v' + (vs.length + 1)).slice(0, 32);
+        usedIds.add(vid);
+        const v = {
+          id: vid, source: typeof rv.source === 'string' ? rv.source.slice(0, 24) : 'hand',
+          strokes, contours,
+          width: clampNum(rv.width, 0.005, 0.4, 0.07),
+          brush: cleanBrush(rv.brush), engine: rv.engine ? String(rv.engine).slice(0, 40) : null,
+          advance: cleanAdvance(rv.advance), position: cleanPosition(rv.position),
+          transform: cleanTransform(rv.transform), auto: !!rv.auto,
+          note: cleanText(rv.note, 80, ''), created: clampNum(rv.created, 0, 4102444800, nowSec()),
+        };
+        if (Array.isArray(rv.leaves)) v.leaves = rv.leaves.slice(0, 128).map((x) => String(x).slice(0, 16));
+        vs.push(v);
+      }
+      if (vs.length) p.glyphs[ch] = { char: ch, variants: vs };
     }
     return p;
   }
@@ -251,10 +388,10 @@
     const g = ensureGlyph(p, ch);
     const v = {
       id: nextVariantId(g.variants), source: data.source || 'hand',
-      strokes: data.strokes || [], contours: data.contours || [],
-      width: Number.isFinite(Number(data.width)) ? Number(data.width) : 0.07,
-      brush: cleanBrush(data.brush || 'pen'), engine: data.engine == null ? null : data.engine,
-      advance: data.advance == null ? null : data.advance,
+      strokes: data.strokes || [], contours: cleanContours(data.contours),
+      width: clampNum(data.width, 0.005, 0.4, 0.07),
+      brush: cleanBrush(data.brush || 'pen'), engine: data.engine == null ? null : String(data.engine).slice(0, 40),
+      advance: cleanAdvance(data.advance),
       position: cleanPosition(data.position), transform: cleanTransform(data.transform),
       auto: !!data.auto, note: data.note || '', created: nowSec(),
     };
@@ -421,11 +558,20 @@
   }
   async function photoSegment(p, body) {
     const file = body.get('file');
-    const rows = parseInt(body.get('rows') || '0', 10) || 0;
-    const cols = parseInt(body.get('cols') || '0', 10) || 0;
-    const template = String(body.get('template') || '');
+    const rowsRaw = parseInt(body.get('rows') || '0', 10);
+    const colsRaw = parseInt(body.get('cols') || '0', 10);
+    const rows = Number.isFinite(rowsRaw) ? rowsRaw : 0;
+    const cols = Number.isFinite(colsRaw) ? colsRaw : 0;
+    if (rows !== 0 || cols !== 0) {
+      if (rows < 1 || cols < 1 || rows > 200 || cols > 200 || rows * cols > 10000) {
+        throw err(400, '网格行/列数无效：每边需为 1–200，且总格数不超过 10000');
+      }
+    }
+    const template = String(body.get('template') || '').slice(0, 10000);
     const useOcr = String(body.get('use_ocr') || '') === 'true';
+    if (file.size > 40 * 1024 * 1024) throw err(413, '图片过大（上限 40MB）');
     const dec = await decodeImageFile(file);
+    if (dec.width * dec.height > 40000000) { dec.close(); throw err(400, '图片像素过大（上限 4000 万像素）'); }
     const MAX_SIDE = 2400;
     let scale = Math.min(1, MAX_SIDE / Math.max(dec.width, dec.height));
     const w = Math.max(1, Math.round(dec.width * scale)), h = Math.max(1, Math.round(dec.height * scale));
@@ -436,9 +582,18 @@
     let imageData;
     try { imageData = ctx.getImageData(0, 0, w, h); } catch (e) { dec.close(); throw err(400, '读取图片像素失败：' + (e.message || e)); }
     dec.close();
-    const gray = Ocr.rgbaToGray(imageData.data, w, h);
+    // Store grayscale as Uint8Array (1/4 the memory of Float32Array) and bound
+    // the in-memory cache to the 6 most recent uploads so repeated imports never OOM.
+    const rawGray = Ocr.rgbaToGray(imageData.data, w, h);
+    const gray = new Uint8Array(rawGray.length);
+    for (let i = 0; i < rawGray.length; i++) gray[i] = Math.max(0, Math.min(255, Math.round(rawGray[i])));
     const imageId = rid('img_', 10);
-    state.uploads.set(imageId, { pid: p.id, width: w, height: h, gray });
+    state.uploads.set(imageId, { pid: p.id, width: w, height: h, gray, usedAt: Date.now() });
+    const MAX_UPLOAD_CACHE = 6;
+    while (state.uploads.size > MAX_UPLOAD_CACHE) {
+      const oldestKey = state.uploads.keys().next().value;
+      state.uploads.delete(oldestKey);
+    }
     let res;
     try {
       res = await Ocr.segmentImage(imageData, { rows, cols, template, use_ocr: useOcr });
@@ -451,18 +606,24 @@
   }
   async function photoImport(p, body) {
     const up = state.uploads.get(body.image_id);
-    if (!up || up.pid !== p.id) throw err(404, '上传的图片不存在（可能已过期，请重新加载照片并切字）');
+    if (!up || up.pid !== p.id) throw err(404, '上传的图片不存在或已被新上传覆盖（请重新加载照片并切字）');
+    up.usedAt = Date.now();
+    state.uploads.delete(body.image_id);
+    state.uploads.set(body.image_id, up);
+    const tiles = Array.isArray(body.tiles) ? body.tiles : [];
+    if (tiles.length > 10000) throw err(400, '单次导入字格数量超过上限 10000');
     const added = [], failed = [];
     const defaultPos = cleanPosition(body.position || 'default');
-    for (const t of body.tiles || []) {
-      const ch = String(t.char || '').trim();
-      if (Array.from(ch).length !== 1) { failed.push({ index: t.index, reason: '字符为空或不是单个字符' }); continue; }
+    for (const t of tiles) {
+      if (!t || typeof t !== 'object') { failed.push({ index: null, reason: '字格格式无效' }); continue; }
+      const ch = cleanChar(typeof t.char === 'string' ? t.char.trim() : '');
+      if (!ch) { failed.push({ index: t.index, reason: '字符为空或不是单个字符' }); continue; }
       const bbox = t.bbox;
-      if (!Array.isArray(bbox) || bbox.length !== 4) { failed.push({ index: t.index, reason: 'bbox 无效' }); continue; }
+      if (!Array.isArray(bbox) || bbox.length !== 4 || !bbox.every((v) => Number.isFinite(Number(v)))) { failed.push({ index: t.index, reason: 'bbox 无效' }); continue; }
       const x0 = Math.max(0, Math.floor(bbox[0])), y0 = Math.max(0, Math.floor(bbox[1]));
       const x1 = Math.min(up.width, Math.ceil(bbox[2])), y1 = Math.min(up.height, Math.ceil(bbox[3]));
       const cw = x1 - x0, chh = y1 - y0;
-      if (cw < 2 || chh < 2) { failed.push({ index: t.index, reason: '该区域没有可描摹的笔画' }); continue; }
+      if (cw < 2 || chh < 2 || x0 >= up.width || y0 >= up.height) { failed.push({ index: t.index, reason: '该区域没有可描摹的笔画' }); continue; }
       const crop = new Float32Array(cw * chh);
       for (let y = 0; y < chh; y++) {
         const sy = y0 + y;
@@ -478,7 +639,8 @@
   }
 
   /* -------------------------------- coverage ------------------------------- */
-  function coverage(p, charset) {
+  function coverage(p, charset, limit) {
+    limit = limit == null ? 80 : Math.max(0, Math.min(20000, parseInt(limit, 10) || 0));
     const chars = getCharset(charset);
     let manual = 0, component = 0, style = 0, missing = 0;
     const preferred = [], others = [];
@@ -488,8 +650,8 @@
       const vs = g ? (g.variants || []) : [];
       if (vs.some((v) => !v.auto && v.source !== 'system')) { manual++; continue; }
       const alnum = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
-      if (isCjk(ch) || alnum) { if (preferred.length < 80) preferred.push(ch); }
-      else if (!/\s/.test(ch) && others.length < 80) others.push(ch);
+      if (isCjk(ch) || alnum) { if (preferred.length < limit) preferred.push(ch); }
+      else if (!/\s/.test(ch) && others.length < limit) others.push(ch);
       if (vs.some((v) => v.source === 'component' || v.source === 'hybrid')) component++;
       else if (vs.some((v) => v.source === 'style' || v.engine === 'local_style')) style++;
       else missing++;
@@ -507,8 +669,9 @@
     return clone(p);
   }
   async function buildProject(p, body) {
-    const charset = body.charset || 'gb2312';
-    const custom = body.custom_chars;
+    body = body || {};
+    const charset = typeof body.charset === 'string' ? body.charset.slice(0, 32) : 'gb2312';
+    const custom = cleanCustomChars(body.custom_chars);
     if (charset === 'custom' && !custom) throw err(400, 'charset=custom 时必须提供 custom_chars');
     const res = await FB.buildFont(cleanProjectForBuild(p), {
       charset: charset === 'custom' ? 'custom' : charset,
@@ -546,6 +709,12 @@
   }
 
   /* -------------------------------- router --------------------------------- */
+  function decPart(s) {
+    try { return decodeURIComponent(String(s)); } catch (e) { throw err(400, 'URL 编码不合法'); }
+  }
+  function unquoteSafe(s) {
+    try { return decodeURIComponent(String(s)); } catch (e) { return String(s); }
+  }
   async function request(path, init) {
     await init_ready();
     const initObj = init || {};
@@ -557,15 +726,16 @@
       else json = rawBody;
     }
     const u = new URL(path, 'http://offline.local');
-    const pathname = decodeURIComponent(u.pathname);
+    const rawPathname = u.pathname;
+    const pathname = u.pathname; // match raw (still percent-encoded) path so %2F never splits segments
     const query = u.searchParams;
     let m;
 
     if (pathname === '/api/health') return { ok: true, name: 'InkFont Studio (offline)', version: state.version, offline: true, time: nowSec() };
     if (pathname === '/api/info') return info();
     if (pathname === '/api/ai/status') return aiStatus();
-    if ((m = /^\/api\/idinfo\/(.+)$/.exec(pathname))) {
-      const ch = Array.from(m[1])[0] || '';
+    if ((m = /^\/api\/idinfo\/(.+)$/.exec(rawPathname))) {
+      const ch = Array.from(unquoteSafe(decPart(m[1])))[0] || '';
       const node = state.ids.tree(ch);
       return { char: ch, has_ids: !!node, raw: state.ids.raw(ch).slice(0, 3), tree: node ? treeToDict(node) : null };
     }
@@ -575,33 +745,44 @@
       await saveProject(p);
       const out = clone(p); out.summary = summary(p); return out;
     }
-    if ((m = /^\/api\/projects\/([^/]+)$/.exec(pathname))) {
-      const pid = m[1];
+    if ((m = /^\/api\/projects\/([^/]+)$/.exec(rawPathname))) {
+      const pid = decPart(m[1]);
       if (method === 'GET') { const p = await requireProject(pid); const out = clone(p); out.summary = summary(p); return out; }
       if (method === 'PATCH') {
         const p = await requireProject(pid);
-        if (json && typeof json.name === 'string' && json.name.trim()) p.name = json.name.trim().slice(0, 60);
-        if (json && json.settings && typeof json.settings === 'object') {
-          p.settings = p.settings || defaultSettings();
-          for (const [k, v] of Object.entries(json.settings)) {
-            if (['family', 'style', 'fallback_font'].includes(k)) { if (typeof v === 'string') p.settings[k] = v; }
-            else if (['upm', 'variants_per_char'].includes(k)) { const n = parseInt(v, 10); if (Number.isFinite(n)) p.settings[k] = n; }
-            else if (k === 'style_threshold') { const n = Number(v); if (Number.isFinite(n)) p.settings[k] = Math.max(0.35, Math.min(0.65, n)); }
-            else if (['synth_enabled', 'fallback_enabled', 'style_fill_enabled'].includes(k)) p.settings[k] = !!v;
-          }
-        }
+        if (json && typeof json.name === 'string' && json.name.trim()) p.name = cleanText(json.name, 80, p.name);
+        if (json && json.settings && typeof json.settings === 'object') p.settings = cleanSettingsPatch(json.settings, p.settings);
         await saveProject(p);
         const out = clone(p); out.summary = summary(p); return out;
       }
       if (method === 'DELETE') {
         await requireProject(pid);
+        await idbReq('readwrite', (s) => s.delete(pid));
         state.mem.delete(pid);
-        try { await idbReq('readwrite', (s) => s.delete(pid)); } catch (e) {}
         return { ok: true };
       }
     }
-    if ((m = /^\/api\/projects\/([^/]+)\/glyphs$/.exec(pathname)) && method === 'GET') {
-      const p = await requireProject(m[1]);
+    if ((m = /^\/api\/projects\/([^/]+)\/export$/.exec(rawPathname)) && method === 'GET') {
+      const p = await requireProject(decPart(m[1]));
+      return backupProjectPayload(p);
+    }
+    if (pathname === '/api/projects/import' && method === 'POST') {
+      const p = importProjectFromPayload(json);
+      const existing = new Set((await listProjects()).map((x) => String(x.name || '')));
+      const baseName = String(p.name || '导入的字体项目').slice(0, 80);
+      let cand = baseName, n = 1;
+      while (existing.has(cand)) {
+        const suffix = n === 1 ? ' 副本' : ` 副本 ${n}`;
+        cand = baseName.slice(0, Math.max(1, 80 - suffix.length)) + suffix;
+        n++;
+      }
+      p.name = cand;
+      await saveProject(p);
+      const out = clone(p); out.summary = summary(p);
+      return out;
+    }
+    if ((m = /^\/api\/projects\/([^/]+)\/glyphs$/.exec(rawPathname)) && method === 'GET') {
+      const p = await requireProject(decPart(m[1]));
       const out = [];
       for (const [ch, g] of Object.entries(p.glyphs || {})) {
         const vs = g.variants || [];
@@ -614,38 +795,41 @@
       out.sort((a, b) => a.char.codePointAt(0) - b.char.codePointAt(0));
       return { glyphs: out, summary: summary(p) };
     }
-    if ((m = /^\/api\/projects\/([^/]+)\/glyphs\/(.+)$/.exec(pathname))) {
-      const pid = m[1]; let rest = m[2];
-      const parts = rest.split('/');
-      const ch = parts[0];
+    if ((m = /^\/api\/projects\/([^/]+)\/glyphs\/(.+)$/.exec(rawPathname))) {
+      const pid = decPart(m[1]);
+      const parts = m[2].split('/');
+      const ch = unquoteSafe(decPart(parts[0]));
       const p = await requireProject(pid);
       if (parts.length === 1 && method === 'POST') {
-        if (Array.from(ch).length !== 1) throw err(400, 'char 必须是单个字符');
+        const chClean = cleanChar(ch);
+        if (!chClean) throw err(400, 'char 必须是单个字符');
         const body = json || {};
         const brush = cleanBrush(body.brush_style || body.brush || 'pen');
         const strokes = cleanStrokes(body.strokes || [], brush);
-        let contours = Array.isArray(body.contours) ? body.contours : [];
-        if (!contours.length && strokes.length) contours = contoursFromStrokes(strokes, brush);
-        if (!contours.length) throw err(400, '没有有效的笔画或轮廓');
-        const v = addVariant(p, ch, {
-          source: body.source || 'hand', strokes, contours: body.contours ? body.contours : [],
-          width: body.width, brush, advance: body.advance, position: body.position || 'default',
-          transform: body.transform, auto: !!body.auto, note: body.note || '', engine: body.engine,
+        const contours = cleanContours(body.contours);
+        if (!contours.length && !strokes.length) throw err(400, '没有有效的笔画或轮廓');
+        const v = addVariant(p, chClean, {
+          source: body.source || 'hand', strokes, contours: body.contours ? contours : [],
+          width: body.width, brush, advance: cleanAdvance(body.advance), position: body.position || 'default',
+          transform: body.transform, auto: !!body.auto, note: cleanText(body.note, 200, ''), engine: body.engine,
         });
         await saveProject(p);
         return { ok: true, variant: v, summary: summary(p) };
       }
-      if (parts.length === 3 && parts[1] === 'variants') {
-        const vid = parts[2];
+      if (parts.length === 4 && parts[1] === 'variants' && parts[3] === 'reverse' && method === 'POST') {
+        const vid = decPart(parts[2]);
         const v = findVariant(p, ch, vid);
         if (!v) throw err(404, 'variant not found');
-        if (parts.length === 4 && parts[3] === 'reverse' && method === 'POST') {
-          const idx = parseInt((json && json.stroke) || 0, 10) || 0;
-          const strokes = v.strokes || [];
-          if (idx >= 0 && idx < strokes.length) { strokes[idx].points = (strokes[idx].points || []).slice().reverse(); v.strokes = strokes; v.contours = []; }
-          await saveProject(p);
-          return { ok: true, variant: v };
-        }
+        const idx = parseInt((json && json.stroke) || 0, 10) || 0;
+        const strokes = v.strokes || [];
+        if (idx >= 0 && idx < strokes.length) { strokes[idx].points = (strokes[idx].points || []).slice().reverse(); v.strokes = strokes; v.contours = []; }
+        await saveProject(p);
+        return { ok: true, variant: v };
+      }
+      if (parts.length === 3 && parts[1] === 'variants') {
+        const vid = decPart(parts[2]);
+        const v = findVariant(p, ch, vid);
+        if (!v) throw err(404, 'variant not found');
         if (method === 'PUT') {
           const body = json || {};
           if ('strokes' in body) { v.strokes = cleanStrokes(body.strokes, v.brush); v.contours = []; }
@@ -657,10 +841,14 @@
               v.contours = [];
             }
           }
-          if ('contours' in body && body.contours && body.contours.length) v.contours = body.contours;
+          if ('contours' in body && body.contours && body.contours.length) {
+            const cleaned = cleanContours(body.contours);
+            if (!cleaned.length && !(v.strokes && v.strokes.length)) throw err(400, '轮廓数据无效');
+            v.contours = cleaned;
+          }
           if ('width' in body) { const w = Number(body.width); if (Number.isFinite(w)) v.width = Math.max(0.005, Math.min(0.4, w)); }
           if ('position' in body) v.position = cleanPosition(body.position);
-          if ('advance' in body) v.advance = body.advance;
+          if ('advance' in body) v.advance = cleanAdvance(body.advance);
           if ('transform' in body) v.transform = cleanTransform(body.transform);
           if ('note' in body && typeof body.note === 'string') v.note = body.note.slice(0, 200);
           if ('source' in body && body.source) v.source = body.source;
@@ -678,8 +866,8 @@
         }
       }
     }
-    if ((m = /^\/api\/projects\/([^/]+)\/synthesize$/.exec(pathname)) && method === 'POST') {
-      const p = await requireProject(m[1]);
+    if ((m = /^\/api\/projects\/([^/]+)\/synthesize$/.exec(rawPathname)) && method === 'POST') {
+      const p = await requireProject(decPart(m[1]));
       let chars = charsFromBody(json || {});
       if (!chars.length) throw err(400, '请提供 chars 或 charset');
       if (chars.length > 30000) chars = chars.slice(0, 30000);
@@ -688,29 +876,29 @@
       stats.summary = summary(p);
       return stats;
     }
-    if ((m = /^\/api\/projects\/([^/]+)\/explain\/(.+)$/.exec(pathname))) {
-      const p = await requireProject(m[1]);
-      const ch = Array.from(m[2])[0] || '';
+    if ((m = /^\/api\/projects\/([^/]+)\/explain\/(.+)$/.exec(rawPathname))) {
+      const p = await requireProject(decPart(m[1]));
+      const ch = Array.from(unquoteSafe(decPart(m[2])))[0] || '';
       return Ids.explainChar(p, ch, state.ids);
     }
-    if ((m = /^\/api\/projects\/([^/]+)\/components$/.exec(pathname))) {
-      const p = await requireProject(m[1]);
+    if ((m = /^\/api\/projects\/([^/]+)\/components$/.exec(rawPathname))) {
+      const p = await requireProject(decPart(m[1]));
       return { components: Ids.componentLibrary(p) };
     }
-    if ((m = /^\/api\/projects\/([^/]+)\/photo\/segment$/.exec(pathname)) && method === 'POST') {
-      const p = await requireProject(m[1]);
+    if ((m = /^\/api\/projects\/([^/]+)\/photo\/segment$/.exec(rawPathname)) && method === 'POST') {
+      const p = await requireProject(decPart(m[1]));
       if (!(rawBody instanceof FormData)) throw err(400, '缺少 multipart/form-data 图片');
       return photoSegment(p, rawBody);
     }
-    if ((m = /^\/api\/projects\/([^/]+)\/photo\/import$/.exec(pathname)) && method === 'POST') {
-      const p = await requireProject(m[1]);
+    if ((m = /^\/api\/projects\/([^/]+)\/photo\/import$/.exec(rawPathname)) && method === 'POST') {
+      const p = await requireProject(decPart(m[1]));
       const res = await photoImport(p, json || {});
       await saveProject(p);
       res.summary = summary(p);
       return res;
     }
-    if ((m = /^\/api\/projects\/([^/]+)\/style\/analyze$/.exec(pathname))) {
-      const p = await requireProject(m[1]);
+    if ((m = /^\/api\/projects\/([^/]+)\/style\/analyze$/.exec(rawPathname))) {
+      const p = await requireProject(decPart(m[1]));
       const a = Style.analyzeStyle(p);
       a.fallback_available = true;
       try {
@@ -721,8 +909,8 @@
       } catch (e) { a.style_refs = 0; a.engine = 'parametric_fallback'; }
       return a;
     }
-    if ((m = /^\/api\/projects\/([^/]+)\/style\/complete$/.exec(pathname)) && method === 'POST') {
-      const p = await requireProject(m[1]);
+    if ((m = /^\/api\/projects\/([^/]+)\/style\/complete$/.exec(rawPathname)) && method === 'POST') {
+      const p = await requireProject(decPart(m[1]));
       let chars = charsFromBody(json || {});
       if (!chars.length) throw err(400, '请提供要补全的字符（chars 或 charset）');
       if (chars.length > 3000) chars = chars.slice(0, 3000);
@@ -739,8 +927,8 @@
         summary: summary(p),
       };
     }
-    if ((m = /^\/api\/projects\/([^/]+)\/ai\/complete$/.exec(pathname)) && method === 'POST') {
-      const p = await requireProject(m[1]);
+    if ((m = /^\/api\/projects\/([^/]+)\/ai\/complete$/.exec(rawPathname)) && method === 'POST') {
+      const p = await requireProject(decPart(m[1]));
       let chars = charsFromBody(json || {});
       if (!chars.length) throw err(400, '请提供要补全的字符（chars 或 charset）');
       if (chars.length > 3000) chars = chars.slice(0, 3000);
@@ -758,17 +946,18 @@
         summary: summary(p),
       };
     }
-    if ((m = /^\/api\/projects\/([^/]+)\/coverage$/.exec(pathname)) && method === 'GET') {
-      const p = await requireProject(m[1]);
-      return coverage(p, query.get('charset') || 'gb2312');
+    if ((m = /^\/api\/projects\/([^/]+)\/coverage$/.exec(rawPathname)) && method === 'GET') {
+      const p = await requireProject(decPart(m[1]));
+      const csRaw = String(query.get('charset') || 'gb2312').slice(0, 32);
+      return coverage(p, csRaw, query.get('limit') == null ? 80 : parseInt(query.get('limit'), 10));
     }
-    if ((m = /^\/api\/projects\/([^/]+)\/build$/.exec(pathname)) && method === 'POST') {
-      const p = await requireProject(m[1]);
+    if ((m = /^\/api\/projects\/([^/]+)\/build$/.exec(rawPathname)) && method === 'POST') {
+      const p = await requireProject(decPart(m[1]));
       const report = await buildProject(p, json || {});
       return report;
     }
-    if ((m = /^\/api\/fonts\/([^/]+)\/(.+)$/.exec(pathname))) {
-      return fontLookup(m[1], m[2]);
+    if ((m = /^\/api\/fonts\/([^/]+)\/(.+)$/.exec(rawPathname))) {
+      return fontLookup(decPart(m[1]), decPart(m[2]));
     }
     throw err(404, `离线引擎未实现该接口：${method} ${pathname}`);
   }
@@ -776,7 +965,8 @@
 
   const api = {
     init, request, info, aiStatus, idsInfo, summary, listProjects, getProject, saveProject,
-    state,
+    state, importProjectFromPayload, backupProjectPayload, coverage,
+    clean: { cleanContours, cleanStrokes, cleanSettingsPatch, cleanChar, cleanCustomChars },
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.InkOffline = api;

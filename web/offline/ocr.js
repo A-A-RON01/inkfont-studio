@@ -250,7 +250,11 @@
   }
 
   function gridTiles(w, h, rows, cols, margin) {
-    margin = margin == null ? 0.05 : margin;
+    margin = margin == null ? 0.05 : Math.max(0, Math.min(0.4, Number(margin) || 0));
+    rows = Math.floor(Number(rows)); cols = Math.floor(Number(cols));
+    if (!Number.isFinite(rows) || !Number.isFinite(cols) || rows < 1 || cols < 1 || rows > 200 || cols > 200 || rows * cols > 10000) {
+      throw new Error('网格行/列数无效或超出上限（每边 1–200、总数 ≤10000）');
+    }
     const tiles = [];
     let idx = 0;
     for (let r = 0; r < rows; r++) {
@@ -272,8 +276,9 @@
     const w = imageData.width, h = imageData.height;
     const gray = rgbaToGray(imageData.data, w, h);
     let tiles, source;
-    if (opts.rows > 0 && opts.cols > 0) {
-      tiles = gridTiles(w, h, opts.rows | 0, opts.cols | 0);
+    const r = Math.floor(Number(opts.rows) || 0), c = Math.floor(Number(opts.cols) || 0);
+    if (r !== 0 || c !== 0) {
+      tiles = gridTiles(w, h, r, c, opts.margin);
       source = 'grid';
     } else {
       tiles = autoTiles(gray, w, h);

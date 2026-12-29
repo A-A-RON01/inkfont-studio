@@ -51,10 +51,17 @@
   /* Exact port of fontstudio.strokes.stroke_to_polygon. */
   function strokeToPolygon(stroke) {
     const CAP = 6;
-    const pts = (stroke.points || [])
-      .filter((p) => p && p.length >= 2)
-      .map((p) => [Number(p[0]), Number(p[1]), p.length > 2 && p[2] != null ? clamp(Number(p[2]), 0, 1) : 0.5]);
-    const base = Number(stroke.width) || 0.07;
+    const rawPts = Array.isArray(stroke && stroke.points) ? stroke.points.slice(0, 4096) : [];
+    const pts = [];
+    for (const p of rawPts) {
+      if (!p || p.length < 2) continue;
+      const x = Number(p[0]), y = Number(p[1]);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const pr = p.length > 2 && p[2] != null && Number.isFinite(Number(p[2])) ? clamp(Number(p[2]), 0, 1) : 0.5;
+      pts.push([clamp(x, -5, 6), clamp(y, -5, 6), pr]);
+    }
+    const bw = Number(stroke && stroke.width);
+    const base = Number.isFinite(bw) ? clamp(bw, 0.005, 0.4) : 0.07;
     const brush = stroke.brush || 'pen';
     if (!pts.length) return null;
     if (pts.length === 1) {
@@ -107,17 +114,28 @@
 
   function applyVariantTransform(contours, tr) {
     if (!tr || !contours) return contours || [];
-    const sx = Number(tr.sx == null ? 1 : tr.sx) || 1;
-    const sy = Number(tr.sy == null ? 1 : tr.sy) || 1;
-    const dx = Number(tr.dx == null ? 0 : tr.dx) || 0;
-    const dy = Number(tr.dy == null ? 0 : tr.dy) || 0;
-    const rot = (Number(tr.rot == null ? 0 : tr.rot) || 0) * Math.PI / 180;
-    if (Math.abs(sx - 1) < 1e-9 && Math.abs(sy - 1) < 1e-9 && Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9 && Math.abs(rot) < 1e-9) return contours;
+    const num = (v, lo, hi, def) => { const n = Number(v); return Number.isFinite(n) ? clamp(n, lo, hi) : def; };
+    const sx = num(tr.sx, 0.1, 5, 1);
+    const sy = num(tr.sy, 0.1, 5, 1);
+    const dx = num(tr.dx, -2, 2, 0);
+    const dy = num(tr.dy, -2, 2, 0);
+    const rot = num(tr.rot, -180, 180, 0) * Math.PI / 180;
     const c = Math.cos(rot), s = Math.sin(rot);
-    return contours.map((contour) => contour.map(([px, py]) => {
-      const x = (px - 0.5) * sx, y = (py - 0.5) * sy;
-      return [x * c - y * s + 0.5 + dx, x * s + y * c + 0.5 + dy];
-    }));
+    const out = [];
+    for (const contour of contours) {
+      if (!Array.isArray(contour)) continue;
+      const nc = [];
+      for (const pt of contour) {
+        if (!pt || pt.length < 2) continue;
+        const rawX = Number(pt[0]), rawY = Number(pt[1]);
+        if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) continue;
+        const px = clamp(rawX, -20, 20), py = clamp(rawY, -20, 20);
+        const x = (px - 0.5) * sx, y = (py - 0.5) * sy;
+        nc.push([x * c - y * s + 0.5 + dx, x * s + y * c + 0.5 + dy]);
+      }
+      if (nc.length >= 2) out.push(nc);
+    }
+    return out;
   }
 
   function variantContours(v, withTransform) {

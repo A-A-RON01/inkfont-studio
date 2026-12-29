@@ -850,3 +850,52 @@ html:not([lang^="zh"]) .target-wrap .micro-label {
   writing-mode: horizontal-tb; text-orientation: mixed; letter-spacing: 0;
   max-width: 64px; line-height: 1.25; text-align: center;
 }
+
+/* -------------------- 0.8.0 Project tools, ghost guide, specimen -------------------- */
+.modal-card h4 { margin: 0 0 8px; font-size: 14px; }
+.modal-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 10px; }
+.modal-title-row h3 { margin: 0; }
+
+.proj-tools-card { width: min(720px, 94vw); }
+.backup-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px; }
+.backup-box { border: 1px solid rgba(120, 102, 80, .2); border-radius: 12px; padding: 14px; background: rgba(255, 255, 255, .55); display: flex; flex-direction: column; gap: 8px; }
+.backup-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+#backupFileInput { font-size: 12px; max-width: 100%; }
+
+.ghost-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: rgba(246, 240, 228, .65); border: 1px solid rgba(140, 120, 95, .16); }
+.ghost-bar select { font-size: 12.5px; padding: 4px 10px; min-height: 32px; width: auto; min-width: 104px; flex: 0 0 auto; }
+.ghost-bar .switch { flex: 0 0 auto; }
+.ghost-bar .ghost-opacity-label { flex: 0 0 auto; }
+.ghost-bar #ghostOpacity { flex: 0 1 110px; min-width: 72px; }
+.ghost-opacity-label { font-size: 12px; color: var(--muted, #6d6559); display: inline-flex; gap: 4px; align-items: center; }
+#ghostOpacity { width: 100px; }
+.ghost-bar.disabled-controls input[type="range"], .ghost-bar.disabled-controls select { opacity: .45; pointer-events: none; }
+
+.readiness-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+.readiness-actions.sub { margin-top: 4px; gap: 12px; }
+.readiness-actions .btn.text { font-size: 12px; padding: 2px 0; }
+
+.specimen-card { width: min(1180px, 96vw); max-height: 92vh; display: flex; flex-direction: column; overflow: hidden; }
+.specimen-layout { display: grid; grid-template-columns: 268px minmax(0, 1fr); gap: 16px; min-height: 0; flex: 1; }
+.specimen-controls { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; padding-right: 6px; max-height: calc(92vh - 110px); }
+.specimen-controls .field { margin: 0; }
+.specimen-controls textarea { font-size: 13px; line-height: 1.45; }
+.specimen-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.specimen-stage-wrap { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.specimen-scroll { flex: 1; min-height: 320px; max-height: calc(92vh - 150px); overflow: auto; border: 1px solid rgba(120, 102, 80, .25); border-radius: 12px; background: #efe9dc; display: flex; align-items: flex-start; justify-content: center; padding: 14px; }
+#specimenCanvas { max-width: 100%; height: auto; display: block; box-shadow: 0 4px 24px rgba(40, 30, 15, .12); border-radius: 4px; }
+.specimen-stats { margin: 8px 2px 0; }
+
+@media (max-width: 900px) {
+  .specimen-layout { grid-template-columns: 1fr; }
+  .specimen-controls { max-height: 38vh; padding-right: 0; }
+  .specimen-scroll { min-height: 240px; max-height: 42vh; }
+  .backup-grid { grid-template-columns: 1fr; }
+  #specimenBtn { display: inline-flex; }
+}
+
+@media (max-width: 560px) {
+  .project-row #manageProjectBtn { flex: 0 0 auto; }
+  .topbar-actions { flex-wrap: wrap; }
+  .topbar-actions #specimenBtn { font-size: 12px; padding: 5px 8px; }
+}

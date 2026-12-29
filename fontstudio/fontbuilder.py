@@ -27,15 +27,26 @@ def _slug(s: str) -> str:
 
 
 def _glyph_from_contours(contours, upm: int):
+    import math as _math
+    lo, hi = int(-2 * upm), int(3 * upm)
     pen = TTGlyphPen(None)
     any_path = False
-    for contour in contours or []:
+    for contour in (contours or [])[:256]:
+        if not isinstance(contour, (list, tuple)):
+            continue
         pts = []
-        for p in contour:
-            try:
-                pts.append((int(round(float(p[0]) * upm)), int(round(float(p[1]) * upm))))
-            except Exception:
+        for p in contour[:2000]:
+            if not isinstance(p, (list, tuple)) or len(p) < 2:
                 continue
+            try:
+                fx, fy = float(p[0]), float(p[1])
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not (_math.isfinite(fx) and _math.isfinite(fy)):
+                continue
+            px = max(lo, min(hi, int(round(fx * upm))))
+            py = max(lo, min(hi, int(round(fy * upm))))
+            pts.append((px, py))
         # strip consecutive duplicates
         clean = []
         for p in pts:
@@ -56,9 +67,12 @@ def _glyph_from_contours(contours, upm: int):
 
 
 def _advance_and_lsb(ch: str, contours, variant: dict, upm: int):
+    import math as _math
     b = bounds(contours)
-    xmin = b[0] if b else 0.0
-    xmax = b[2] if b else 0.0
+    xmin = b[0] if b and _math.isfinite(b[0]) else 0.0
+    xmax = b[2] if b and _math.isfinite(b[2]) else 0.0
+    xmin = max(-2.0, min(3.0, xmin))
+    xmax = max(-2.0, min(3.0, xmax))
     if ch == " ":
         return 300, 0
     if is_cjk(ch):
@@ -66,6 +80,7 @@ def _advance_and_lsb(ch: str, contours, variant: dict, upm: int):
     if variant.get("advance") is not None:
         try:
             adv = int(round(float(variant["advance"]) * upm))
+            adv = max(int(0.1 * upm), min(upm, adv))
         except Exception:
             adv = int(round((xmax + 0.08) * upm))
     else:
@@ -118,7 +133,8 @@ def build_font(project: dict, *, charset: str = "gb2312", custom_chars: str | No
                include_fallback: bool | None = None, allow_hybrid: bool = True,
                variants_max: int | None = None, style_fill: bool | None = None) -> dict:
     settings = project.get("settings", {}) or {}
-    upm = 1000
+    from .validation import clean_upm, clamp_int as _clamp_int, clean_custom_chars as _clean_chars
+    upm = clean_upm(settings.get("upm"))
     family = (family or settings.get("family") or "InkFont").strip() or "InkFont"
     style = (style or settings.get("style") or "Regular").strip() or "Regular"
     fallback = get_fallback(settings.get("fallback_font"))
@@ -129,11 +145,10 @@ def build_font(project: dict, *, charset: str = "gb2312", custom_chars: str | No
     style_fill = bool(style_fill)
     style_params = None
     synth_enabled = bool(settings.get("synth_enabled", True))
-    variants_max = int(variants_max or settings.get("variants_per_char") or 3)
-    variants_max = max(1, min(8, variants_max))
+    variants_max = _clamp_int(variants_max if variants_max is not None else settings.get("variants_per_char"), 1, 8, 3)
 
     if custom_chars:
-        chars = list(dict.fromkeys(custom_chars))
+        chars = list(dict.fromkeys(_clean_chars(custom_chars)))
     else:
         chars = list(get_charset(charset))
 
@@ -246,7 +261,7 @@ def build_font(project: dict, *, charset: str = "gb2312", custom_chars: str | No
     fbld.setupCharacterMap(cmap)
     fbld.setupGlyf(glyf)
     fbld.setupHorizontalMetrics(hmtx)
-    fbld.setupHorizontalHeader(ascent=880, descent=-120, lineGap=0)
+    fbld.setupHorizontalHeader(ascent=int(round(upm * 0.88)), descent=-int(round(upm * 0.12)), lineGap=0)
     ps_family = _slug(family).replace("-", "")
     ps_style = _slug(style).replace("-", "")
     ps_name = f"{ps_family}-{ps_style}"[:63]
@@ -262,8 +277,9 @@ def build_font(project: dict, *, charset: str = "gb2312", custom_chars: str | No
         "licenseInfoURL": "https://github.com/the-shop/mitnc",
     })
     fbld.setupOS2(
-        sTypoAscender=880, sTypoDescender=-120, sTypoLineGap=0,
-        usWinAscent=880, usWinDescent=120, sxHeight=500, sCapHeight=700,
+        sTypoAscender=int(round(upm * 0.88)), sTypoDescender=-int(round(upm * 0.12)), sTypoLineGap=0,
+        usWinAscent=int(round(upm * 0.88)), usWinDescent=int(round(upm * 0.12)),
+        sxHeight=int(round(upm * 0.5)), sCapHeight=int(round(upm * 0.7)),
     )
     fbld.setupPost()
     font = fbld.font

@@ -23,8 +23,8 @@ MOBILE = ROOT / "mobile"
 
 def _version_info() -> tuple[str, int]:
     pkg = MOBILE / "package.json"
-    ver = "0.7.0"
-    code = 7
+    ver = "0.8.0"
+    code = 8
     if pkg.exists():
         ver = json.loads(pkg.read_text(encoding="utf-8")).get("version", ver)
         parts = [int(x) for x in ver.split(".")[:3] if x.isdigit()]

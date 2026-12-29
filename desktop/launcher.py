@@ -98,6 +98,7 @@ def main() -> int:
     parser.add_argument("--no-window", action="store_true", help="serve only (for servers / smoke tests)")
     parser.add_argument("--server-mode", action="store_true", help="use the optional Python backend API instead of the built-in offline engine")
     parser.add_argument("--no-ids-download", action="store_true", help="do not try to fetch full IDS table on first run (server mode only)")
+    parser.add_argument("--token", default=os.environ.get("INKFONT_API_TOKEN", ""), help="optional API bearer token (recommended with --host 0.0.0.0)")
     args = parser.parse_args()
 
     root = resource_root()
@@ -123,6 +124,17 @@ def main() -> int:
 
     import uvicorn
 
+    loopback_hosts = {"127.0.0.1", "localhost", "::1", "0:0:0:0:0:0:0:1"}
+    if args.host in loopback_hosts:
+        os.environ["INKFONT_ENFORCE_LOCAL_HOST"] = "1"
+    else:
+        # Explicit non-loopback bind: allow LAN browser origins, warn if unauthenticated.
+        os.environ.setdefault("INKFONT_ALLOWED_ORIGINS", "*")
+        if not args.token:
+            print("WARNING: serving on non-loopback interface without --token; anyone on the network can access projects.", file=sys.stderr)
+    if args.token:
+        os.environ["INKFONT_API_TOKEN"] = args.token
+
     port = args.port or free_port(args.host)
     config = uvicorn.Config("fontstudio.app:app", host=args.host, port=port, log_level="warning", access_log=False)
     server = QuietServer(config)
@@ -131,7 +143,13 @@ def main() -> int:
     if not wait_health(args.host, port):
         print("InkFont Studio backend failed to start", file=sys.stderr)
         return 1
-    url = f"http://{args.host}:{port}/" if args.server_mode else f"http://{args.host}:{port}/?offline=1"
+    if args.server_mode:
+        url = f"http://{args.host}:{port}/"
+    else:
+        url = f"http://{args.host}:{port}/?offline=1"
+    if args.token and (args.server_mode or not args.host in loopback_hosts):
+        from urllib.parse import quote
+        url += ("&" if "?" in url else "?") + "token=" + quote(args.token, safe="")
     print(f"InkFont Studio: {url}", flush=True)
     if args.no_window:
         try:

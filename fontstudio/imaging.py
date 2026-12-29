@@ -12,14 +12,98 @@ import cv2
 import numpy as np
 
 from .strokes import fit_contours_to_box, signed_area
+from .validation import clean_bbox
+
+
+MAX_IMAGE_BYTES = 40 * 1024 * 1024
+MAX_IMAGE_PIXELS = 40_000_000   # 40 MP decoded ceiling (decompression-bomb guard)
+WORK_IMAGE_MAX_SIDE = 2400      # segment/trace working resolution, matching web engine
+MAX_UPLOADS_PER_PROJECT = 10
+
+
+def image_size_from_header(data: bytes) -> tuple[int, int] | None:
+    """Read pixel dimensions from common image headers without decoding pixels."""
+    import struct
+    if len(data) < 24:
+        return None
+    # PNG signature + IHDR
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR":
+        w, h = struct.unpack(">II", data[16:24])
+        return int(w), int(h)
+    # GIF
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        w, h = struct.unpack("<HH", data[6:10])
+        return int(w), int(h)
+    # BMP
+    if data[:2] == b"BM" and len(data) >= 26:
+        w, h = struct.unpack("<ii", data[18:26])
+        return abs(int(w)), abs(int(h))
+    # JPEG: scan markers for SOF0..SOF15 (excluding DHT/DAC/RST)
+    if data[:2] == b"\xff\xd8":
+        i = 2
+        n = len(data)
+        while i + 9 < n:
+            if data[i] != 0xFF:
+                i += 1
+                continue
+            marker = data[i + 1]
+            i += 2
+            if marker in (0xD8, 0xD9) or 0xD0 <= marker <= 0xD7:
+                continue
+            if i + 2 > n:
+                break
+            seg_len = struct.unpack(">H", data[i:i + 2])[0]
+            if seg_len < 2:
+                break
+            if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                if i + 7 <= n:
+                    h, w = struct.unpack(">HH", data[i + 3:i + 7])
+                    return int(w), int(h)
+            i += seg_len
+    # WebP (VP8X / VP8 / VP8L basic cases)
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP" and len(data) >= 30:
+        chunk = data[12:16]
+        if chunk == b"VP8X":
+            w = 1 + int.from_bytes(data[24:27], "little")
+            h = 1 + int.from_bytes(data[27:30], "little")
+            return w, h
+    return None
 
 
 def decode_image(data: bytes):
+    if not data:
+        raise ValueError("图片内容为空")
+    if len(data) > MAX_IMAGE_BYTES:
+        raise ValueError("图片文件过大（上限 40 MB）")
+    dim = image_size_from_header(data)
+    if dim is not None and dim[0] * dim[1] > MAX_IMAGE_PIXELS:
+        raise ValueError(f"图片像素超过上限 {MAX_IMAGE_PIXELS // 1000000} MP（防解压炸弹保护）")
     arr = np.frombuffer(data, dtype=np.uint8)
     img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img is None:
         raise ValueError("无法读取图片")
+    if int(img.shape[0]) * int(img.shape[1]) > MAX_IMAGE_PIXELS:
+        raise ValueError(f"图片像素超过上限 {MAX_IMAGE_PIXELS // 1000000} MP")
     return img
+
+
+def prepare_working_image(img) -> tuple["np.ndarray", bytes]:
+    """Downscale very large photos to WORK_IMAGE_MAX_SIDE and return (img, png_bytes).
+
+    The returned PNG is what gets stored on disk so segmentation bboxes and later
+    trace_region crops always refer to the exact same pixel coordinate space.
+    """
+    h, w = img.shape[:2]
+    longest = max(w, h)
+    if longest > WORK_IMAGE_MAX_SIDE:
+        scale = WORK_IMAGE_MAX_SIDE / float(longest)
+        nw = max(1, int(round(w * scale)))
+        nh = max(1, int(round(h * scale)))
+        img = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".png", img, [cv2.IMWRITE_PNG_COMPRESSION, 3])
+    if not ok:
+        raise ValueError("无法编码处理后的图片")
+    return img, bytes(buf.tobytes())
 
 
 _OCR_LOCK = threading.Lock()
@@ -325,23 +409,42 @@ def trace_tile(gray: np.ndarray, pad: float = 0.04) -> list[list[list[float]]]:
 
 
 def trace_region(img, bbox) -> list[list[list[float]]]:
-    x0, y0, x1, y1 = [int(v) for v in bbox]
+    h0, w0 = img.shape[:2]
+    box = clean_bbox(bbox, w0, h0)
+    if box is None:
+        return []
+    x0, y0, x1, y1 = box
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    crop = gray[max(0, y0):min(gray.shape[0], y1), max(0, x0):min(gray.shape[1], x1)]
+    crop = gray[y0:y1, x0:x1]
+    # Tracing is scale-independent; cap crop resolution to keep CPU/memory bounded.
+    ch, cw = crop.shape[:2]
+    if max(cw, ch) > 1600:
+        s = 1600.0 / max(cw, ch)
+        crop = cv2.resize(crop, (max(2, int(cw * s)), max(2, int(ch * s))), interpolation=cv2.INTER_AREA)
     return trace_tile(crop)
 
 
 def save_upload(project_dir: Path, data: bytes) -> str:
-    """Persist uploaded photo; returns image_id."""
+    """Persist uploaded (working-resolution) photo; keep only the newest N files."""
     image_id = "img_" + uuid.uuid4().hex[:10]
     d = project_dir / "uploads"
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{image_id}.bin").write_bytes(data)
+    try:
+        files = sorted(d.glob("img_*.bin"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for stale in files[MAX_UPLOADS_PER_PROJECT:]:
+            stale.unlink(missing_ok=True)
+    except OSError:
+        pass
     return image_id
 
 
 def load_upload(project_dir: Path, image_id: str) -> bytes | None:
-    if not image_id or not image_id.startswith("img_") or "/" in image_id or ".." in image_id:
+    import re
+    if not image_id or not re.fullmatch(r"img_[A-Za-z0-9]{4,40}", str(image_id)):
         return None
-    p = project_dir / "uploads" / f"{image_id}.bin"
+    base = (project_dir / "uploads").resolve()
+    p = (base / f"{image_id}.bin").resolve()
+    if p.parent != base:
+        return None
     return p.read_bytes() if p.exists() else None

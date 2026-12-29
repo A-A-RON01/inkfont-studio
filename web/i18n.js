@@ -37,7 +37,22 @@
     } catch (e) { return []; }
   }
   function saveCustom(list) {
-    try { root.localStorage.setItem(CUSTOM_KEY, JSON.stringify(list)); } catch (e) { /* storage disabled */ }
+    try {
+      root.localStorage.setItem(CUSTOM_KEY, JSON.stringify(list));
+    } catch (e) {
+      throw new Error(t('自定义语言未能保存到本地存储（空间不足或浏览器禁用了本地存储），请清理存储或导出 JSON 备份。'));
+    }
+  }
+  function sanitizeCustomMap(map) {
+    const out = {};
+    let count = 0;
+    for (const k of Object.keys(map || {})) {
+      if (typeof map[k] !== 'string') continue;
+      const key = k.slice(0, 500), val = map[k].slice(0, 2000);
+      Object.defineProperty(out, key, { value: val, enumerable: true, writable: true, configurable: true });
+      if (++count >= 20000) break;
+    }
+    return out;
   }
   function customList() { return loadCustom(); }
   function allLanguages() {
@@ -137,6 +152,9 @@
     let src = node.__i18nSrc;
     if (!src || (node.__i18nOut !== undefined && raw !== node.__i18nOut)) src = normalize(raw);
     if (!src) return;
+    // Never auto-translate single-character text nodes (radical chips, glyph
+    // labels, character grids): only explicit [data-i18n] keys may do so.
+    if (Array.from(src).length <= 1) return;
     const out = translateString(current, src);
     if (out == null || !out) return;
     const lead = (/^\s*/.exec(raw) || [''])[0];
@@ -263,7 +281,8 @@
     if (BUILTINS.some((l) => l.code === code)) throw new Error(t('该语言代码已被内置语言占用'));
     if (!def.map || typeof def.map !== 'object' || Array.isArray(def.map)) throw new Error(t('翻译内容必须是 JSON 对象'));
     const list = customList();
-    const item = { code, name: String(def.name || code).trim() || code, native: String(def.native || def.name || code).trim() || code, map: def.map };
+    const cleanMap = sanitizeCustomMap(def.map);
+    const item = { code, name: String(def.name || code).trim().slice(0, 40) || code, native: String(def.native || def.name || code).trim().slice(0, 40) || code, map: cleanMap };
     const idx = list.findIndex((x) => x.code === code);
     if (idx >= 0) list[idx] = item; else list.push(item);
     saveCustom(list);

@@ -84,7 +84,7 @@ if sys.platform == "darwin":
     from PyInstaller.building.osx import BUNDLE
 
     _pkg = ROOT / "mobile" / "package.json"
-    _ver = json.loads(_pkg.read_text(encoding="utf-8")).get("version", "0.7.0") if _pkg.exists() else "0.7.0"
+    _ver = json.loads(_pkg.read_text(encoding="utf-8")).get("version", "0.8.0") if _pkg.exists() else "0.8.0"
     _parts = [int(x) for x in _ver.split(".")[:3] if x.isdigit()]
     _build = str(_parts[0] * 100 + (_parts[1] if len(_parts) > 1 else 0)) if _parts else "1"
     app = BUNDLE(

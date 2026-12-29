@@ -6,6 +6,7 @@
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+function encPathChar(ch) { return encodeURIComponent(String(ch ?? '')).replace(/%2F/gi, '%252F'); }
 function tr(text, args) { return (window.InkI18n && InkI18n.t) ? InkI18n.t(text, args) : text; }
 function charsetLabel(c, withCount) {
   const d = tr(c.desc);
@@ -64,13 +65,23 @@ const QUICK_RADICALS = [
   ['心', 'bottom'], ['灬', 'bottom'], ['广', 'enclosing'], ['辶', 'enclosing'], ['门', 'enclosing'],
 ];
 const QUICK_MAP = Object.fromEntries(QUICK_RADICALS);
-const MAX_QUEUE = 800;
+const MAX_QUEUE = 20000;
 const TAB_META = {
   write: ['01', '手写捕捉'], photo: ['02', '照片识别'], radical: ['03', '部件推广'],
   ai: ['04', 'AI 补全'], tune: ['05', '微调管理'], export: ['06', '导出字体'],
 };
 function pref(key, fallback) {
   try { const v = localStorage.getItem(key); return v == null ? fallback : v; } catch (e) { return fallback; }
+}
+function setPref(key, val) {
+  try { localStorage.setItem(key, String(val)); return true; } catch (e) { return false; }
+}
+function authToken() {
+  try {
+    const q = new URLSearchParams(location.search).get('token');
+    if (q) { sessionStorage.setItem('inkfont.token', q); return q; }
+    return sessionStorage.getItem('inkfont.token') || '';
+  } catch (e) { return ''; }
 }
 
 function getApiBase() {
@@ -162,7 +173,9 @@ function toast(msg, type = '', ms = 3200) {
 }
 
 async function api(path, opts = {}) {
-  const init = { method: opts.method || 'GET', headers: {} };
+  const init = { method: opts.method || 'GET', headers: {}, cache: 'no-store' };
+  const tok = authToken();
+  if (tok) init.headers['Authorization'] = 'Bearer ' + tok;
   if (opts.body instanceof FormData) {
     init.body = opts.body;
   } else if (opts.body !== undefined) {
@@ -220,7 +233,7 @@ function bindStaticEvents() {
         const val = window.prompt('当前为完全离线本地模式：所有功能在内置引擎中运行，不连接任何网络。\n如需改用 Python 后端服务，请输入地址（如 http://127.0.0.1:8000）；留空或取消保持离线。', '');
         if (val === null || !val.trim()) return;
         const clean = val.trim().replace(/\/+$/, '');
-        try { localStorage.setItem('inkfont.mode', 'server'); localStorage.setItem('inkfont.apiBase', clean); } catch (e) {}
+        setPref('inkfont.mode', 'server'); setPref('inkfont.apiBase', clean);
         location.reload();
         return;
       }
@@ -228,10 +241,8 @@ function bindStaticEvents() {
       const val = window.prompt('后端服务地址（例如 http://192.168.1.20:8000；留空表示同源 / 本机；输入 local 切换到完全离线本地模式）', cur);
       if (val === null) return;
       const clean = val.trim().replace(/\/+$/, '');
-      try {
-        if (clean.toLowerCase() === 'local') { localStorage.setItem('inkfont.mode', 'local'); localStorage.removeItem('inkfont.apiBase'); }
-        else { localStorage.setItem('inkfont.mode', 'server'); if (clean) localStorage.setItem('inkfont.apiBase', clean); else localStorage.removeItem('inkfont.apiBase'); }
-      } catch (e) {}
+      if (clean.toLowerCase() === 'local') { setPref('inkfont.mode', 'local'); try { localStorage.removeItem('inkfont.apiBase'); } catch (e) {} }
+      else { setPref('inkfont.mode', 'server'); if (clean) setPref('inkfont.apiBase', clean); else { try { localStorage.removeItem('inkfont.apiBase'); } catch (e) {} } }
       location.reload();
     });
   }
@@ -416,7 +427,7 @@ async function loadProjectsAndOpen(preferredId) {
     const p = await api('/api/projects', { method: 'POST', body: { name: '我的手写字体' } });
     state.projects = [{ id: p.id, name: p.name, updated: p.updated, glyph_count: 0 }];
   }
-  let pid = preferredId || localStorage.getItem('inkfont.project');
+  let pid = preferredId || pref('inkfont.project', '');
   if (!state.projects.some((p) => p.id === pid)) pid = state.projects[0].id;
   await openProject(pid);
 }
@@ -434,7 +445,7 @@ function summaryOf(p) {
 async function openProject(pid) {
   const p = await api(`/api/projects/${pid}`);
   state.project = p;
-  localStorage.setItem('inkfont.project', pid);
+  setPref('inkfont.project', pid);
 
   // reset per-project UI state
   if (state.photo.url) { try { URL.revokeObjectURL(state.photo.url); } catch (e) {} }
@@ -641,6 +652,12 @@ function bindWriteEvents() {
   $('#queueInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#queueAddBtn').click(); } });
 
   $('#queueChips').addEventListener('click', (e) => {
+    const jump = e.target.closest('[data-jump-idx]');
+    if (jump) {
+      const idx = parseInt(jump.dataset.jumpIdx, 10);
+      if (Number.isFinite(idx) && state.write.queue[idx]) setWriteChar(state.write.queue[idx]);
+      return;
+    }
     const chip = e.target.closest('.chip[data-char]');
     if (chip) setWriteChar(chip.dataset.char);
   });
@@ -700,12 +717,27 @@ function renderQueue() {
   if (!q.length) {
     wrap.innerHTML = '<span class="hint" style="margin:0">队列为空，在上方输入要写的字。</span>';
   } else {
-    wrap.innerHTML = q.map((ch) => {
+    // Windowed chips rendering so loading a whole charset (thousands of chars)
+    // never creates tens of thousands of DOM buttons and freezes mobile WebViews.
+    const WINDOW_HALF = 140, MAX_CHIPS = 300;
+    let start = 0, end = q.length;
+    if (q.length > MAX_CHIPS) {
+      const idxCur = q.indexOf(cur);
+      const center = idxCur >= 0 ? idxCur : 0;
+      start = Math.max(0, Math.min(q.length - MAX_CHIPS, center - WINDOW_HALF));
+      end = Math.min(q.length, start + MAX_CHIPS);
+    }
+    const chipHtml = (ch) => {
       const cls = ['chip'];
       if (ch === cur) cls.push('active');
       if (hasManual(ch)) cls.push('done');
       return `<button class="${cls.join(' ')}" data-char="${esc(ch)}" title="${hasManual(ch) ? tr('已保存字形') : tr('待书写')}">${esc(displayChar(ch))}</button>`;
-    }).join('');
+    };
+    let html = '';
+    if (start > 0) html += `<button type="button" class="chip window-jump" data-jump-idx="${Math.max(0, start - 1)}" title="跳到前面未显示的字符">↑ 前 ${start} 字…</button>`;
+    for (let i = start; i < end; i++) html += chipHtml(q[i]);
+    if (end < q.length) html += `<button type="button" class="chip window-jump" data-jump-idx="${Math.min(q.length - 1, end)}" title="跳到后面未显示的字符">↓ 后 ${q.length - end} 字…</button>`;
+    wrap.innerHTML = html;
   }
   const idx = q.indexOf(cur);
   $('#writeQueuePos').textContent = `第 ${idx >= 0 ? idx + 1 : 1} / ${Math.max(1, q.length)} 字`;
@@ -742,10 +774,11 @@ function parseCharInput(text) {
 
 function addToQueue(text, selectFirst = true) {
   const chars = parseCharInput(text);
+  const existing = new Set(state.write.queue);
   let added = 0, first = null;
   for (const ch of chars) {
-    if (!state.write.queue.includes(ch) && state.write.queue.length < MAX_QUEUE) {
-      state.write.queue.push(ch); added++; if (!first) first = ch;
+    if (!existing.has(ch) && state.write.queue.length < MAX_QUEUE) {
+      state.write.queue.push(ch); existing.add(ch); added++; if (!first) first = ch;
     }
   }
   if (added) {
@@ -767,11 +800,11 @@ async function loadUnwrittenQueue() {
   if (!state.project) return;
   const cid = $('#queueCharset') ? $('#queueCharset').value : 'gb2312';
   try {
-    const cov = await api(`${procChar()}/coverage?charset=${encodeURIComponent(cid)}`);
+    const cov = await api(`${procChar()}/coverage?charset=${encodeURIComponent(cid)}&limit=${MAX_QUEUE}`);
     const next = Array.from(cov.next_unwritten || '').filter((c) => c && !/\s/.test(c));
     if (!next.length) { toast('这个字库里没有可加载的未写字符（已全部手写）', '', 2600); return; }
     saveDraft();
-    state.write.queue = next.slice(0, 50);
+    state.write.queue = next.slice(0, MAX_QUEUE);
     state.write.drafts = new Map();
     state.write.strokes = [];
     state.write.current = null;
@@ -839,7 +872,7 @@ async function saveGlyph() {
       brush_style: state.write.brush,
       position: $('#writePosition').value || 'default',
     };
-    const res = await api(`${procChar()}/glyphs/${encodeURIComponent(ch)}`, { method: 'POST', body });
+    const res = await api(`${procChar()}/glyphs/${encPathChar(ch)}`, { method: 'POST', body });
     state.write.drafts.delete(ch);
     state.write.strokes = [];
     state.write.drawing = null;
@@ -1113,6 +1146,9 @@ function drawWriteCanvas() {
   const ctx = c.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   drawPaperGrid(ctx, w, state.write.grid);
+  if (state.write.ghost && window.InkStudioTools && window.InkStudioTools.drawGhost) {
+    window.InkStudioTools.drawGhost(ctx, w, currentChar(), state.write.ghostStyle || 'serif', state.write.ghostOpacity || 0.16);
+  }
   for (const s of state.write.strokes) drawStroke(ctx, s, w);
   if (state.write.showOrder) drawStrokeOrder(ctx, state.write.strokes, w);
   updateWriteHistoryUI();
@@ -1158,7 +1194,9 @@ function signedArea(poly) {
 // Exact JS port of fontstudio.strokes.stroke_to_polygon
 function strokeToPolygon(stroke) {
   const CAP = 6;
-  const pts = (stroke.points || []).filter((p) => p && p.length >= 2).map((p) => [Number(p[0]), Number(p[1]), p.length > 2 && p[2] != null ? clamp(Number(p[2]), 0, 1) : 0.5]);
+  const pts = (Array.isArray(stroke.points) ? stroke.points : []).slice(0, 4096)
+    .filter((p) => p && p.length >= 2 && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
+    .map((p) => [clamp(Number(p[0]), -5, 6), clamp(Number(p[1]), -5, 6), p.length > 2 && p[2] != null && Number.isFinite(Number(p[2])) ? clamp(Number(p[2]), 0, 1) : 0.5]);
   const base = Number(stroke.width) || 0.07;
   const brush = stroke.brush || 'pen';
   if (!pts.length) return null;
@@ -1849,7 +1887,7 @@ async function explainChar(raw) {
   if (!ch) { toast('请输入一个汉字', 'error', 1800); return; }
   $('#explainInput').value = ch;
   try {
-    const info = await api(`${procChar()}/explain/${encodeURIComponent(ch)}`);
+    const info = await api(`${procChar()}/explain/${encPathChar(ch)}`);
     el.className = 'explain-result';
     if (!info.has_ids) {
       el.innerHTML = `
@@ -2098,7 +2136,7 @@ function bindTuneEvents() {
     const ch = state.tune.char, vid = state.tune.vid;
     if (!ch || !vid) return;
     try {
-      await api(`${procChar()}/glyphs/${encodeURIComponent(ch)}/variants/${vid}`, { method: 'PUT', body: { brush: sel.value } });
+      await api(`${procChar()}/glyphs/${encPathChar(ch)}/variants/${vid}`, { method: 'PUT', body: { brush: sel.value } });
       await refreshProject();
       toast('已更新笔锋类型并重新生成轮廓', 'success', 1800);
     } catch (err) { toast('切换笔锋失败：' + err.message, 'error'); }
@@ -2109,7 +2147,7 @@ function bindTuneEvents() {
     if (!ch || !vid) return;
     const stroke = Number(btn.dataset.reverse);
     try {
-      await api(`${procChar()}/glyphs/${encodeURIComponent(ch)}/variants/${vid}/reverse`, { method: 'POST', body: { stroke } });
+      await api(`${procChar()}/glyphs/${encPathChar(ch)}/variants/${vid}/reverse`, { method: 'POST', body: { stroke } });
       await refreshProject();
       renderCurrentVariants();
       toast('已反转该笔方向', 'success', 1600);
@@ -2390,7 +2428,7 @@ async function saveTune() {
       note: $('#tuneNote').value.slice(0, 60),
     };
     try {
-      await api(`${procChar()}/glyphs/${encodeURIComponent(ch)}/variants/${v.id}`, { method: 'PUT', body });
+      await api(`${procChar()}/glyphs/${encPathChar(ch)}/variants/${v.id}`, { method: 'PUT', body });
     } catch (e) { toast('保存失败：' + e.message, 'error'); return; }
     state.tune.transform = tr;
     await refreshProject();
@@ -2406,7 +2444,7 @@ async function deleteTuneVariant() {
   const btn = $('#tuneDeleteBtn');
   await withBusy(btn, async () => {
     try {
-      await api(`${procChar()}/glyphs/${encodeURIComponent(ch)}/variants/${v.id}`, { method: 'DELETE' });
+      await api(`${procChar()}/glyphs/${encPathChar(ch)}/variants/${v.id}`, { method: 'DELETE' });
     } catch (e) { toast('删除失败：' + e.message, 'error'); return; }
     state.tune.vid = null;
     await refreshProject();
@@ -2552,7 +2590,9 @@ function renderExportResult(res) {
     </div>`;
   $('#fontMetaPill').textContent = `${res.total} 字 · ${(res.size / 1024).toFixed(1)} KB`;
   $('#exportPreviewWrap').classList.remove('hidden');
-  $('#exportPreviewText').value = '我的字体 InkFont 2026 手写字';
+  if (!$('#exportPreviewText').value.trim()) {
+    $('#exportPreviewText').value = '我的字体 InkFont 2026 手写字';
+  }
   $('#exportPreview').textContent = $('#exportPreviewText').value;
   applyFontPreview(res);
 }
@@ -2587,7 +2627,7 @@ function setTab(tab, silent = false) {
   if (meta) {
     const st = $('#topbarStep'), tt = $('#topbarTitle');
     if (st) st.textContent = `STEP ${meta[0]} / 06`;
-    if (tt) tt.textContent = meta[1];
+    if (tt) tt.textContent = tr(meta[1]);
   }
   const msb = $('#mobileSaveBtn'); if (msb) msb.classList.toggle('on', tab === 'write');
   const qe = $('#quickExportBtn'); if (qe) qe.classList.toggle('hidden', tab === 'export');
@@ -2633,3 +2673,21 @@ async function createProjectFromModal() {
 /* ---------------------------------- go ----------------------------------- */
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
 else init();
+
+/* Bridge for optional studio tools (project backup, specimen sheet, missing-list export). */
+window.InkStudioBridge = {
+  getState: () => state,
+  getProject: () => state.project,
+  setProject: (p) => { state.project = p; },
+  api, toast, tr, esc, pref, setPref, setTab,
+  refreshProjects: (pid) => loadProjectsAndOpen(pid || (state.project && state.project.id)),
+  openProject: async (pid) => { await openProject(pid); },
+  drawWriteCanvas: () => { try { drawWriteCanvas(); } catch (e) {} },
+  renderWriteAll: () => { try { renderWriteAll(); } catch (e) {} },
+  addToQueue: (text, setCurrent) => addToQueue(text, setCurrent),
+  setWriteChar: (ch) => setWriteChar(ch),
+  hasManual: (ch) => hasManual(ch),
+  fillProjectSelect: () => { try { fillProjectSelect(); } catch (e) {} },
+  maxQueue: MAX_QUEUE,
+  glyphVariants: (ch) => glyphVariants(ch),
+};
