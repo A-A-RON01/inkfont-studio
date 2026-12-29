@@ -1,0 +1,59 @@
+name: Publish Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Optional build workflow run id to publish (defaults to latest successful run)
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts from latest successful macOS/iOS run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          RUN_ID="${{ inputs.run_id }}"
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-macos-ios.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          fi
+          echo "Publishing artifacts from run $RUN_ID"
+          rm -rf download release-assets
+          mkdir -p download release-assets
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir download
+          find download -type f \( -name 'InkFontStudio-*.zip' -o -name 'InkFontStudio-*.ipa' \) -exec cp -v {} release-assets/ \;
+          ls -lh release-assets
+          test -n "$(find release-assets -name 'InkFontStudio-*-macOS-*.zip' | head -1)"
+          test -n "$(find release-assets -name 'InkFontStudio-*-ios-unsigned.ipa' | head -1)"
+          test -n "$(find release-assets -name 'InkFontStudio-*-ios-simulator.zip' | head -1)"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+            TAG="v$(python3 -c "import json;print(json.load(open('mobile/package.json'))['version'])")"
+          fi
+          NOTES=".github/RELEASE_NOTES_v0.6.0.md"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" \
+              --title "InkFont Studio ${TAG#v}" --notes-file "$NOTES"
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets
