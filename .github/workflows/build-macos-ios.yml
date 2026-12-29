@@ -2,6 +2,25 @@ name: Build macOS & iOS
 
 on:
   workflow_dispatch:
+    inputs:
+      macos_arm_runner:
+        description: Runner label for macOS arm64 build
+        required: false
+        default: 'macos-26'
+        type: choice
+        options:
+          - macos-26
+          - macos-15
+          - macos-14
+      ios_runner:
+        description: Runner label for iOS build
+        required: false
+        default: 'macos-26'
+        type: choice
+        options:
+          - macos-26
+          - macos-15
+          - macos-14
 
 permissions:
   contents: read
@@ -18,7 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-26
+          - runner: ${{ inputs.macos_arm_runner || 'macos-26' }}
             arch: arm64
           - runner: macos-15-intel
             arch: x86_64
@@ -82,7 +101,7 @@ jobs:
 
   ios:
     name: iOS app (unsigned IPA + simulator)
-    runs-on: macos-26
+    runs-on: ${{ inputs.ios_runner || 'macos-26' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
