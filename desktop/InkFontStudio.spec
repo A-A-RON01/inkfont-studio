@@ -77,3 +77,28 @@ coll = COLLECT(
     upx_exclude=[],
     name="InkFontStudio",
 )
+
+# macOS .app bundle (PyInstaller only creates it on macOS).
+if sys.platform == "darwin":
+    import json
+    from PyInstaller.building.osx import BUNDLE
+
+    _pkg = ROOT / "mobile" / "package.json"
+    _ver = json.loads(_pkg.read_text(encoding="utf-8")).get("version", "0.6.0") if _pkg.exists() else "0.6.0"
+    _parts = [int(x) for x in _ver.split(".")[:3] if x.isdigit()]
+    _build = str(_parts[0] * 100 + (_parts[1] if len(_parts) > 1 else 0)) if _parts else "1"
+    app = BUNDLE(
+        coll,
+        name="InkFont Studio.app",
+        icon=str(ROOT / "desktop" / "icon.icns"),
+        bundle_identifier="studio.inkfont.app",
+        info_plist={
+            "CFBundleDisplayName": "InkFont Studio",
+            "CFBundleName": "InkFont Studio",
+            "CFBundleShortVersionString": _ver,
+            "CFBundleVersion": _build,
+            "NSHighResolutionCapable": True,
+            "LSMinimumSystemVersion": "11.0",
+            "ITSAppUsesNonExemptEncryption": False,
+        },
+    )
