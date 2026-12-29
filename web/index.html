@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
   <title>InkFont Studio · 手写字体工坊</title>
-  <meta name="version" content="0.6.0">
+  <meta name="version" content="0.7.0">
 </head>
 <body>
 <div class="app" id="app">
@@ -80,9 +80,9 @@
           <span><i class="dot hand"></i>手写 <b id="sideHand">0</b></span>
           <span><i class="dot auto"></i>部件 <b id="sideAuto">0</b></span>
           <span><i class="dot style"></i>神经 <b id="sideStyle">0</b></span>
-          <span><i class="dot missing"></i>缺 <b id="sideMissing">0</b></span>
+          <span><i class="dot missing"></i><span data-i18n="缺失">缺失</span> <b id="sideMissing">0</b></span>
         </div>
-        <div class="coverage-foot">共 <b id="sideVariants">0</b> 个字形变体</div>
+        <div class="coverage-foot"><span data-i18n="共">共</span> <b id="sideVariants">0</b> 个字形变体</div>
       </div>
       <div class="meta-lines">
         <div>IDS 库 <span id="metaIds">加载中…</span></div>
@@ -100,6 +100,7 @@
         <h2 id="topbarTitle">手写捕捉</h2>
       </div>
       <div class="topbar-actions">
+        <select id="langSelect" class="lang-select" aria-label="界面语言" title="界面语言"></select>
         <span class="status-chip"><i></i>完全离线</span>
         <span class="topbar-progress" id="topbarProgress">GB2312 · 0 / 0</span>
         <button id="topbarHelpBtn" class="btn ghost small" title="展开/收起当前页详细说明">使用说明</button>
@@ -240,7 +241,7 @@
         <p class="eyebrow">STEP 02 · 照片识别</p>
         <h2>导入纸稿照片，自动切字并描摹成矢量</h2>
         <p class="lead">上传纸稿照片，自动切字并本地 OCR 识别；低置信度字格会被标出，核对后一键导入。</p>
-        <details class="view-guide"><summary>详细说明</summary><p>支持网格或自动连通域切分，默认用内置 PP-OCRv6（手写增强识别模型，本地离线 WASM）识别中英文与数字并自动矢量化描摹，逐格校对后导入。每个字格可标记部件位置；也可以先填模板字符再切字。</p></details>
+        <details class="view-guide"><summary>详细说明</summary><p>支持网格或自动连通域切分，默认用内置 PP-OCRv6（手写增强识别模型，本地离线 WASM）识别中文、英文、数字、欧洲拉丁扩展、希腊字母与日文假名，并自动矢量化描摹，逐格校对后导入；韩文与西里尔字母可先填模板字符或手动填字。每个字格可标记部件位置；也可以先填模板字符再切字。</p></details>
       </header>
 
       <div class="grid-2 photo-grid">
@@ -281,7 +282,7 @@
           </div>
           <label class="check">
             <input id="photoOcr" type="checkbox" checked>
-            <span>用内置 PP-OCRv6 自动识别未预填的格子（本地离线；中文 / 英文 / 数字；手写增强；识别不准可手动改正）</span>
+            <span>用内置 PP-OCRv6 自动识别未预填的格子（本地离线；中文 / 英文 / 数字 / 欧洲拉丁扩展 / 希腊字母 / 日文假名；手写增强；韩文与西里尔字母可手动填字）</span>
           </label>
           <button id="segmentBtn" class="btn primary block" disabled>开始切字</button>
           <p class="hint" id="photoEngineHint"></p>
@@ -413,7 +414,7 @@
           <p><b>神经网络风格迁移（默认启用）</b>：完全离线运行内置 ONNX 模型（约 2MB 的多尺度 AdaIN + 局部交叉注意力 U-Net，ONNX Runtime WASM 推理）。它接收系统基础字内容图与至多 4 个你手写的参考字形，直接输出你笔迹风格的字形概率图，再描摹成矢量轮廓，保存为 <span class="src style">神经迁移</span> 自动字形。若项目尚无手写样本或模型不可用，才回退旧的参数化风格（SDF 笔宽/倾斜/质感）与系统字体。</p>
           <ul class="tips">
             <li>越多样化的手写参考越稳定：1 个字即可运行（4 个参考通道重复该字），建议手写 4–10 个不同结构的字；训练时覆盖了 1–4 个参考字的情形。</li>
-            <li>支持中文、拉丁字母、数字、假名与符号：只要系统基础字体里有字形就能转成你的风格。</li>
+            <li>支持中文、拉丁字母、数字、假名与符号，并新增日文、韩文、欧洲拉丁扩展、西里尔与希腊字符集：只要系统基础字体里有字形就能转成你的风格。</li>
             <li>导出时会自动对「仍缺字形」的字符做神经网络风格迁移，再回退系统字体。</li>
           </ul>
           <details class="adv-box">
@@ -573,6 +574,30 @@ python server.py</pre>
   </div>
 </div>
 
+
+<div id="langModalHost" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="customLangTitle">
+  <div class="modal-card lang-modal-card">
+    <h3 id="customLangTitle">自定义语言</h3>
+    <p class="hint">用任意语言翻译界面。填写语言名称、代码（如 it / pt / ja），在 JSON 中把中文源句译为你的语言；留空的条目自动回退英文。所有内容保存在本机，完全离线。</p>
+    <div class="lang-modal-row">
+      <div class="field"><label for="customLangName">语言名称</label><input id="customLangName" placeholder="例如 Italiano" maxlength="40"></div>
+      <div class="field"><label for="customLangCode">语言代码</label><input id="customLangCode" placeholder="it" maxlength="12"></div>
+    </div>
+    <textarea id="customLangMap" class="lang-json" rows="12" spellcheck="false" aria-label="语言翻译 JSON"></textarea>
+    <input id="customLangFile" type="file" accept=".json,application/json" hidden>
+    <div class="lang-modal-tools">
+      <button id="customLangDownload" class="btn ghost small" type="button">下载模板 JSON</button>
+      <button id="customLangImportBtn" class="btn ghost small" type="button" onclick="document.getElementById('customLangFile').click()">导入 JSON 文件</button>
+      <button id="customLangEditExisting" class="btn ghost small" type="button">编辑已有自定义语言</button>
+      <button id="customLangDelete" class="btn danger ghost small hidden" type="button">删除此语言</button>
+    </div>
+    <div class="modal-actions">
+      <button id="customLangCancel" class="btn ghost">取消</button>
+      <button id="customLangSave" class="btn primary">保存并应用</button>
+    </div>
+  </div>
+</div>
+
 <script src="offline/charsets.js"></script>
 <script src="offline/geom.js"></script>
 <script src="offline/ids.js"></script>
@@ -580,6 +605,8 @@ python server.py</pre>
 <script src="offline/font.js"></script>
 <script src="offline/ocr.js"></script>
 <script src="offline/api.js"></script>
+<script src="i18n-data.js"></script>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

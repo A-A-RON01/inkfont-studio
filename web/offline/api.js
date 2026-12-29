@@ -12,7 +12,7 @@
   const VALID_POS = ['default', 'left', 'right', 'top', 'bottom', 'middle', 'inside', 'enclosing', 'overlay'];
   const state = {
     ready: false, loading: null, ids: null, mem: new Map(), db: null, dbFailed: false,
-    uploads: new Map(), fontUrls: [], base: null, version: '0.6.0',
+    uploads: new Map(), fontUrls: [], base: null, version: '0.7.0',
   };
 
   function nowSec() { return Date.now() / 1000; }

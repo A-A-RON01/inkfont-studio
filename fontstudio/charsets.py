@@ -66,6 +66,65 @@ def _kana() -> tuple[str, ...]:
 
 
 @lru_cache(maxsize=8)
+def _latin_ext() -> tuple[str, ...]:
+    """Latin-1 + Extended-A/B + Additional, covering most European Latin scripts."""
+    chars = list(_latin())
+    chars += [chr(cp) for cp in range(0x0100, 0x0250)]  # Latin Extended-A/B
+    chars += [chr(cp) for cp in range(0x1E00, 0x1F00)]  # Latin Extended Additional
+    chars += list("ŒœŠšŽžŸƒĲĳŉǄǅǆǇǈǉǊǋǌ")
+    return tuple(dict.fromkeys(chars))
+
+
+@lru_cache(maxsize=8)
+def _cyrillic() -> tuple[str, ...]:
+    chars = list(_latin())
+    chars += [chr(cp) for cp in range(0x0400, 0x0530)]  # Cyrillic + Supplement
+    chars += list("«»„“”‘’–—…")
+    return tuple(dict.fromkeys(chars))
+
+
+@lru_cache(maxsize=8)
+def _greek() -> tuple[str, ...]:
+    chars = list(_latin())
+    chars += [chr(cp) for cp in range(0x0370, 0x0400)]  # Greek and Coptic
+    return tuple(dict.fromkeys(chars))
+
+
+@lru_cache(maxsize=8)
+def _japanese() -> tuple[str, ...]:
+    """Kana + JIS X 0208 characters (symbols, kana and 6,355 kanji) + Latin."""
+    out = list(_latin()) + list(_kana()) + list(_cjk_punct())
+    for hi in range(0xA1, 0xFF):
+        for lo in range(0xA1, 0xFF):
+            try:
+                ch = bytes([hi, lo]).decode("euc_jp")
+            except UnicodeDecodeError:
+                continue
+            out.append(ch)
+    return tuple(dict.fromkeys(out))
+
+
+@lru_cache(maxsize=8)
+def _korean() -> tuple[str, ...]:
+    """KS X 1001 common Hangul syllables (2,350) + modern jamo + Latin/punctuation."""
+    out = list(_latin()) + list(_cjk_punct())
+    out += [chr(cp) for cp in range(0x3131, 0x318F)]  # Hangul Compatibility Jamo
+    for hi in range(0xB0, 0xC9):
+        for lo in range(0xA1, 0xFF):
+            try:
+                ch = bytes([hi, lo]).decode("euc_kr")
+            except UnicodeDecodeError:
+                continue
+            out.append(ch)
+    return tuple(dict.fromkeys(out))
+
+
+@lru_cache(maxsize=8)
+def _european() -> tuple[str, ...]:
+    return tuple(dict.fromkeys(_latin() + _latin_ext() + _greek() + _cyrillic() + _cjk_punct()))
+
+
+@lru_cache(maxsize=8)
 def _cjk_punct() -> tuple[str, ...]:
     out = [chr(cp) for cp in range(0x3000, 0x3040)]
     out += [chr(cp) for cp in range(0xFF00, 0xFFF0)]
@@ -77,6 +136,12 @@ CHARSET_NAMES = {
     "latin": "拉丁字母 / 数字 / 标点（ASCII + Latin-1）",
     "cjk_punct": "中日韩标点",
     "kana": "日文假名（平假名 + 片假名）",
+    "latin_ext": "欧洲拉丁扩展（Latin-1 / Extended-A/B / Additional）",
+    "cyrillic": "西里尔字母（俄语 / 乌克兰语 / 保加利亚语等）",
+    "greek": "希腊字母",
+    "japanese": "日语（平假名 / 片假名 / JIS X 0208 常用汉字）",
+    "korean": "韩语（KS X 1001 常用音节 + 字母）",
+    "european": "欧洲语言合集（拉丁扩展 + 希腊 + 西里尔）",
     "gb2312": "GB2312（6763 汉字 + 符号）",
     "gbk": "GBK（21886 汉字 + 符号）",
     "cjk": "CJK 统一汉字（U+4E00–U+9FFF，20992 字）",
@@ -93,6 +158,18 @@ def get_charset(name: str) -> tuple[str, ...]:
         return _cjk_punct()
     if name == "kana":
         return _kana()
+    if name == "latin_ext":
+        return _latin_ext()
+    if name == "cyrillic":
+        return _cyrillic()
+    if name == "greek":
+        return _greek()
+    if name == "japanese":
+        return _japanese()
+    if name == "korean":
+        return _korean()
+    if name == "european":
+        return _european()
     if name == "gb2312":
         return tuple(dict.fromkeys(_gb2312() + _latin() + _cjk_punct()))
     if name == "gbk":

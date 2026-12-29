@@ -318,7 +318,7 @@
   }
 
   function ocrInfo() {
-    return { available: true, engine: 'PP-OCRv6 离线 (WASM，手写增强)', langs: '中文/英文/数字/假名/符号', bundled: true };
+    return { available: true, engine: 'PP-OCRv6 离线 (WASM，手写增强)', langs: '中文 / 英文 / 数字 / 欧洲拉丁扩展 / 希腊字母 / 日文假名（韩文与西里尔字母可手动填字）', bundled: true };
   }
 
   const api = { ensureLoaded, recognizeGrayTile, recognizeTileRGBA, autoTiles, gridTiles, segmentImage, ocrInfo, rgbaToGray };

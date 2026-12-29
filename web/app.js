@@ -6,6 +6,17 @@
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+function tr(text, args) { return (window.InkI18n && InkI18n.t) ? InkI18n.t(text, args) : text; }
+function charsetLabel(c, withCount) {
+  const d = tr(c.desc);
+  return withCount ? `${d} · ${c.count} ${tr('个字')}` : d;
+}
+function ocrHintText(ocr) {
+  ocr = ocr || {};
+  if (!ocr.available) return tr('当前环境没有可用 OCR：可改用模板预填或自动切分 + 手动填字。');
+  const tail = ocr.bundled ? tr('，已随包内置') : '';
+  return tr('内置 OCR 可用：{0}（{1}，本地离线{2}）', [tr(ocr.engine || 'PP-OCRv6'), tr(ocr.langs || '中文/英文/数字'), tail]);
+}
 
 const POSITIONS = [
   ['default', '通用（任意位置）'],
@@ -266,6 +277,12 @@ function bindStaticEvents() {
 }
 
 async function init() {
+  window.addEventListener('inkfont:langchange', () => {
+    fillCharsetSelects();
+    updateAiCharsetHint();
+    updateSynthCharsetHint();
+    updateExportCharsetUI();
+  });
   bindStaticEvents();
   fillPositionControls();
   if (state.localMode) {
@@ -289,6 +306,7 @@ async function init() {
     toast('加载项目失败：' + e.message, 'error', 6000);
   }
   registerServiceWorker();
+  if (window.InkI18n) InkI18n.apply(document);
 }
 
 function registerServiceWorker() {
@@ -335,37 +353,32 @@ function renderInfoBits() {
   // OCR hint
   const ocr = info.ocr || {};
   const hint = $('#photoEngineHint');
-  if (hint) hint.textContent = ocr.available
-    ? `内置 OCR 可用：${ocr.engine || 'PP-OCRv6'}（${ocr.langs || '中文/英文/数字'}，本地离线${ocr.bundled ? '，已随包内置' : ''}）`
-    : '当前环境没有可用 OCR：可改用模板预填或自动切分 + 手动填字。';
+  if (hint) hint.textContent = ocrHintText(ocr);
 
   // charset selects
-  const charsets = info.charsets || [];
-  const synthSel = $('#synthCharset');
-  const exportSel = $('#exportCharset');
-  if (synthSel && !synthSel.options.length) {
-    synthSel.innerHTML = charsets.map((c) => `<option value="${esc(c.id)}">${esc(c.desc)}</option>`).join('');
-    if (charsets.some((c) => c.id === 'gb2312')) synthSel.value = 'gb2312';
-  }
-  if (exportSel && !exportSel.options.length) {
-    exportSel.innerHTML = charsets.map((c) => `<option value="${esc(c.id)}">${esc(c.desc)}</option>`).join('') +
-      '<option value="custom">自定义字符…</option>';
-    if (charsets.some((c) => c.id === 'gb2312')) exportSel.value = 'gb2312';
-  }
-  const qSel = $('#queueCharset');
-  if (qSel && !qSel.options.length) {
-    qSel.innerHTML = charsets.map((c) => `<option value="${esc(c.id)}">${esc(c.desc)} · ${c.count} 字</option>`).join('');
-    if (charsets.some((c) => c.id === 'gb2312')) qSel.value = 'gb2312';
-  }
-  const aiSel = $('#aiCharset');
-  if (aiSel && !aiSel.options.length) {
-    aiSel.innerHTML = charsets.map((c) => `<option value="${esc(c.id)}">${esc(c.desc)} · ${c.count} 字</option>`).join('');
-    if (charsets.some((c) => c.id === 'gb2312')) aiSel.value = 'gb2312';
-  }
+  fillCharsetSelects();
   updateAiCharsetHint();
   updateSynthCharsetHint();
   updateExportCharsetUI();
   renderAiStatus();
+}
+
+function fillCharsetSelects() {
+  const info = state.info;
+  if (!info) return;
+  const charsets = info.charsets || [];
+  const fill = (sel, withCount, extra) => {
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = charsets.map((c) => `<option value="${esc(c.id)}">${esc(charsetLabel(c, withCount))}</option>`).join('') + (extra || '');
+    const have = (v) => Array.from(sel.options).some((o) => o.value === v);
+    if (prev && have(prev)) sel.value = prev;
+    else if (charsets.some((c) => c.id === 'gb2312')) sel.value = 'gb2312';
+  };
+  fill($('#synthCharset'), false);
+  fill($('#exportCharset'), false, `<option value="custom">${esc(tr('自定义字符…'))}</option>`);
+  fill($('#queueCharset'), true);
+  fill($('#aiCharset'), true);
 }
 
 function charsetCount(id) {
@@ -375,7 +388,7 @@ function charsetCount(id) {
 function updateSynthCharsetHint() {
   const sel = $('#synthCharset'); if (!sel) return;
   const id = sel.value; const n = charsetCount(id);
-  $('#synthCharsetHint').textContent = `共 ${n} 个字符（汉字 + 符号 + 拉丁字母）。只推广其中有 IDS 拆解并能用现有部件拼出的字。`;
+  $('#synthCharsetHint').textContent = tr('共 {0} 个字符（汉字 + 符号 + 拉丁字母）。只推广其中有 IDS 拆解并能用现有部件拼出的字。', [n]);
 }
 function updateExportCharsetUI() {
   const sel = $('#exportCharset'); if (!sel) return;
@@ -384,15 +397,15 @@ function updateExportCharsetUI() {
   const n = charsetCount(id);
   const fbOn = $('#exportFallback') ? $('#exportFallback').checked : true;
   $('#exportCharsetHint').textContent = id === 'custom'
-    ? '只打包你在下方列出的字符（按输入顺序去重）。'
-    : `共 ${n} 个字符。每个字依次取：手写/照片/外部 AI → 部件合成 → 神经网络风格迁移${fbOn ? ' → 系统字体回退' : ''}。`;
+    ? tr('只打包你在下方列出的字符（按输入顺序去重）。')
+    : tr('共 {0} 个字符。每个字依次取：手写/照片/外部 AI → 部件合成 → 神经网络风格迁移{1}。', [n, fbOn ? ' ' + tr('→ 系统字体回退') : '']);
   renderExportReadiness();
 }
 function updateAiCharsetHint() {
   const sel = $('#aiCharset'); if (!sel) return;
   const el = $('#aiCharsetHint'); if (!el) return;
   const id = sel.value;
-  el.textContent = `共 ${charsetCount(id)} 个字符；已手写的字会跳过，其余优先部件合成、再神经网络风格迁移（每次最多处理 3000 字，可重复点击处理完整个字符集）。`;
+  el.textContent = tr('共 {0} 个字符；已手写的字会跳过，其余优先部件合成、再神经网络风格迁移（每次最多处理 3000 字，可重复点击处理完整个字符集）。', [charsetCount(id)]);
 }
 
 /* ----------------------------- project state ------------------------------ */
@@ -525,7 +538,7 @@ function renderCoverage() {
   set('sideCharset', charset);
   set('sideCovered', covered);
   set('sideTarget', total || '—');
-  set('sideTotal', `${s.chars || 0} 字已建档`);
+  set('sideTotal', tr('{0} 字已建档', [s.chars || 0]));
   set('sideHand', cov ? cov.manual || 0 : 0);
   set('sideAuto', cov ? cov.component || 0 : 0);
   set('sideStyle', cov ? cov.style || 0 : 0);
@@ -533,7 +546,7 @@ function renderCoverage() {
   set('sideVariants', s.variants || 0);
   const bar = $('#sideHandBar'); if (bar) bar.style.width = `${pct}%`;
   const tp = $('#topbarProgress');
-  if (tp) tp.textContent = cov ? `${charset} · ${covered} / ${total} 字（${pct}%）` : `${s.chars || 0} 字已建档`;
+  if (tp) tp.textContent = cov ? tr('{0} · {1} / {2} 字（{3}%）', [charset, covered, total, pct]) : tr('{0} 字已建档', [s.chars || 0]);
   renderExportReadiness();
 }
 function renderExportReadiness() {
@@ -561,10 +574,10 @@ function renderExportReadiness() {
   const total = Number(cov.total) || 0;
   const covered = Number(cov.covered) || 0;
   const pct = total ? Math.round((covered / total) * 100) : 0;
-  pctEl.textContent = `${pct}%（${covered} / ${total}）`;
+  pctEl.textContent = tr('{0}%（{1} / {2}）', [pct, covered, total]);
   bar.style.width = `${pct}%`;
-  text.textContent = `手写 ${cov.manual || 0} · 部件合成 ${cov.component || 0} · 神经网络 ${cov.style || 0} · 仍缺 ${cov.missing || 0}`;
-  btn.textContent = (cov.missing || 0) > 0 ? `去 AI 补全 ${cov.missing} 个缺字 →` : '查看 AI 补全 →';
+  text.textContent = tr('手写 {0} · 部件合成 {1} · 神经网络 {2} · 仍缺 {3}', [cov.manual || 0, cov.component || 0, cov.style || 0, cov.missing || 0]);
+  btn.textContent = (cov.missing || 0) > 0 ? tr('去 AI 补全 {0} 个缺字 →', [cov.missing || 0]) : tr('查看 AI 补全 →');
 }
 
 /* ================================ WRITE ================================== */
@@ -691,7 +704,7 @@ function renderQueue() {
       const cls = ['chip'];
       if (ch === cur) cls.push('active');
       if (hasManual(ch)) cls.push('done');
-      return `<button class="${cls.join(' ')}" data-char="${esc(ch)}" title="${hasManual(ch) ? '已保存字形' : '待书写'}">${esc(displayChar(ch))}</button>`;
+      return `<button class="${cls.join(' ')}" data-char="${esc(ch)}" title="${hasManual(ch) ? tr('已保存字形') : tr('待书写')}">${esc(displayChar(ch))}</button>`;
     }).join('');
   }
   const idx = q.indexOf(cur);
@@ -1412,21 +1425,19 @@ function resetPhotoUI(skipState = false) {
   $('#photoTemplate').value = '';
   $('#photoOcr').checked = true;
   $('#tileGrid').className = 'tile-grid empty-state';
-  $('#tileGrid').textContent = '上传照片并点击「开始切字」后，这里会出现可编辑的字格。';
+  $('#tileGrid').textContent = tr('上传照片并点击「开始切字」后，这里会出现可编辑的字格。');
   $('#tileCount').textContent = '0 个';
   $('#tileSelectAll').checked = true;
   $('#tileBulkPosition').value = '';
   $('#photoImportBtn').disabled = true;
-  $('#photoImportBtn').textContent = '导入选中字形';
+  $('#photoImportBtn').textContent = tr('导入选中字形');
   $('#photoImportHint').textContent = '';
   $('#photoDims').textContent = '';
   $('#segmentBtn').disabled = true;
   $('#gridFields').classList.add('hidden');
   $$('#photoMode button').forEach((b) => b.classList.toggle('active', b.dataset.mode === 'auto'));
   const ocr = state.info && state.info.ocr;
-  if ($('#photoEngineHint')) $('#photoEngineHint').textContent = ocr && ocr.available
-    ? `内置 OCR 可用：${ocr.engine || 'PP-OCRv6'}（${ocr.langs || '中文/英文/数字'}，本地离线${ocr.bundled ? '，已随包内置' : ''}）`
-    : '当前环境没有可用 OCR：可改用模板预填或自动切分 + 手动填字。';
+  if ($('#photoEngineHint')) $('#photoEngineHint').textContent = ocrHintText(ocr);
   $$('#tileFilters button').forEach((b) => b.classList.toggle('active', b.dataset.tf === 'all'));
   renderPhotoReview();
 }
@@ -1444,7 +1455,7 @@ function handlePhotoFile(file) {
     $('#photoDims').textContent = `${img.naturalWidth} × ${img.naturalHeight} px`;
     $('#segmentBtn').disabled = false;
     $('#tileGrid').className = 'tile-grid empty-state';
-    $('#tileGrid').textContent = '点击「开始切字」后，这里会出现可编辑的字格。';
+    $('#tileGrid').textContent = tr('点击「开始切字」后，这里会出现可编辑的字格。');
     $('#photoImportHint').textContent = '';
     updateImportState();
     drawPhotoStage();
@@ -1525,7 +1536,7 @@ async function runSegmentation() {
     if (!ph.tiles.length) {
       toast('没有切出字格：试试「网格切分」或裁掉大面积阴影后重新上传', 'error', 5000);
       $('#tileGrid').className = 'tile-grid empty-state';
-      $('#tileGrid').textContent = '没有切出字格。自动切分找不到独立的连通域时，请改用网格切分。';
+      $('#tileGrid').textContent = tr('没有切出字格。自动切分找不到独立的连通域时，请改用网格切分。');
     } else {
       const low = ph.tiles.filter(tileIsLow).length;
       const unfilled = ph.tiles.filter((t) => !t.char).length;
@@ -1949,13 +1960,13 @@ async function loadStyleAnalysis() {
     const refs = Number(a.style_refs || 0);
     if (!a.ready && !refs) {
       box.className = 'status-box warn';
-      box.innerHTML = `<b>尚未有手写风格参考</b><br>已检测到 ${a.sample_count || 0} 个手写字形。手写至少 1 个字即可作为神经网络风格参考（建议 4 个不同结构的汉字）；没有参考时仍可用参数化风格兜底。`;
+      box.innerHTML = `<b>${esc(tr('尚未有手写风格参考'))}</b><br>${esc(tr('已检测到 {0} 个手写字形。手写至少 1 个字即可作为神经网络风格参考（建议 4 个不同结构的汉字）；没有参考时仍可用参数化风格兜底。', [a.sample_count || 0]))}`;
       return;
     }
     box.className = 'status-box ok';
     const refLine = refs
-      ? `神经网络风格参考：${refs} 个手写字${refs < 4 ? '（不足 4 个会自动重复使用）' : ''}`
-      : '神经网络暂未就绪，将使用参数化风格兜底';
+      ? tr('神经网络风格参考：{0} 个手写字{1}', [refs, refs < 4 ? tr('（不足 4 个会自动重复使用）') : ''])
+      : tr('神经网络暂未就绪，将使用参数化风格兜底');
     box.innerHTML = `<b>${esc(neural.engine || '神经网络风格迁移')}</b><br>${refLine}<br>参数兜底：倾斜 ${Number(p.slant || 0).toFixed(2)} · 笔宽 ${(Number(p.thickness || 0) * 100).toFixed(1)}% 字高 · 宽高比 ${Number(p.aspect || 1).toFixed(2)} · 质感 ${Math.round(Number(p.roughness || 0) * 100)}% / 抖动 ${Math.round(Number(p.jitter || 0) * 100)}%`;
   } catch (e) {
     box.className = 'status-box warn';

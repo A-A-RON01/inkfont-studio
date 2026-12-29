@@ -1,14 +1,39 @@
 # InkFont Studio · 手写字体工坊
 
-把亲手写的字变成可安装的电脑字体：支持中英文、数字、假名与主流字库（GB2312 / GBK / CJK / 自定义字符），支持数位板 / Apple Pencil / 安卓笔压感，照片 OCR 识别成字并矢量化，手动微调，少量手写通过 **IDS 部首位置形态推广 + 少样本神经网络风格迁移** 补全字库，一字多形随机（`rand` / `calt`），并保留笔画方向与笔锋动态。
+把亲手写的字变成可安装的电脑字体：支持中英文、数字、假名、韩文、西里尔、希腊与欧洲语字符集，支持数位板 / Apple Pencil / 安卓笔压感，照片 OCR 识别成字并矢量化，手动微调，少量手写通过 **IDS 部首位置形态推广 + 少样本神经网络风格迁移** 补全字库，一字多形随机（`rand` / `calt`），并保留笔画方向与笔锋动态。
+
+**0.7.0 是多语言版（完全离线）**：① 界面本地化：内置简体中文、繁體中文、English、한국어、Español、Français、Deutsch、Русский 共 8 种，并提供「自定义语言」编辑器（导入/导出 JSON 模板、离线保存、刷新持久化），可让作者接入任意语种；② 字体与字符集扩展：新增拉丁扩展、西里尔、希腊、日文（JIS X 0208 汉字 + 假名）、韩文（KS X 1001 音节 + 字母）、欧洲综合 6 个字符集，共 13 个可选字符集；③ 界面与 OCR / 字符集提示、动态文案均随语言切换，Service Worker 缓存升级到 `inkfont-shell-v10`。
 
 **0.6.0 是使用体验、精准度与 UI 升级版（完全离线）**：沿用 0.5.0 重新训练并通过公平评测的神经网络模型（128×128、多尺度 AdaIN + 局部交叉注意力 U-Net）与 PP-OCRv6 离线 OCR；重做桌面工作区与移动端导航，补充手写撤销/重做/防抖/格线，照片低置信度复核筛选，AI 参考字可视化与可持久化笔画阈值，微调居中/适配/方向键微调，导出前覆盖就绪度与部件推广覆盖环。
 
-- 版本：`0.6.0`（Android versionCode 6，iOS build 6）
+- 版本：`0.7.0`（Android versionCode 7，iOS build 7）
 - 主程序许可：**MITNC-1.1**（MIT + No Capture，详见 `LICENSE`；**不是**禁止商用的 NC 条款）
-- 仓库地址：<https://github.com/A-A-RON01/inkfont-studio>（公开仓库；`0.6.0` 已推送并发布）
-- GitHub Release：[v0.6.0](https://github.com/A-A-RON01/inkfont-studio/releases/tag/v0.6.0)（macOS Apple Silicon / Intel、iOS 未签名 IPA、iOS Simulator）
-- 离线缓存：Service Worker `inkfont-shell-v9` 预缓存 27 项（含 OCR 21 MB + 神经模型 2.37 MB + ORT WASM + 完整 IDS）
+- 仓库地址：<https://github.com/A-A-RON01/inkfont-studio>（公开仓库；`0.6.0` 已推送并发布，`0.7.0` 多语言改动已在工作区完成、待确认发布）
+- GitHub Release（最近已发布）：[v0.6.0](https://github.com/A-A-RON01/inkfont-studio/releases/tag/v0.6.0)（macOS Apple Silicon / Intel、iOS 未签名 IPA、iOS Simulator）
+- 离线缓存：Service Worker `inkfont-shell-v10` 预缓存 29 项（含 OCR 21 MB + 神经模型 2.37 MB + ORT WASM + 完整 IDS + 多语言数据）
+
+## 〇、0.7.0 多语言能力
+
+### 1. 界面语言（8 种内置 + 自定义）
+
+- 顶栏右侧语言下拉：`简体中文`、`繁體中文`、`English`、`한국어`、`Español`、`Français`、`Deutsch`、`Русский`，首次访问按 `localStorage → navigator.language → 中文/英文` 自动选择，切换即时生效并记忆。
+- 覆盖侧栏导航、顶部状态栏、手写/照片识别/部件推广/AI 补全/微调/导出 6 个页面、全部弹窗、占位符、按钮 title/aria-label、动态状态提示；字符集名称与 OCR 说明也随语言更新。
+- **自定义语言**：下拉选「+ 自定义语言」，填写语言名与 2–12 位代码（如 `it` / `pt` / `ja`），编辑 `{中文源串: 译文}` JSON；支持下载模板、导入 JSON、编辑已有自定义语言、删除，保存于 `localStorage['inkfont.customLangs']`，刷新后仍生效；空译文自动回退英文。
+- 中文源串共 576 条 × 7 个目标语言；技术术语人工校准，长帮助段落为离线 Argos Translate 草稿 + 术语表覆盖（简体→英文→各语种），不联网、无外部服务。
+
+### 2. 字体字符集与 OCR 说明
+
+| 新增字符集 id | 名称 | 字符数 | 说明 |
+|---|---|---|---|
+| `latin_ext` | 欧洲拉丁（Latin-1 / Extended-A/B / Additional） | 793 | 覆盖西欧、中欧、北欧、土耳其等拉丁扩展字符 |
+| `cyrillic` | 西里尔字母 | 506 | 俄语、乌克兰语、保加利亚语等 |
+| `greek` | 希腊字母 | 345 | 希腊语字母与多调扩展 |
+| `japanese` | 日文（平假名 / 片假名 / JIS X 0208 汉字） | 7,261 | EUC-JP 解出的 JIS X 0208 字符 + 假名 |
+| `korean` | 韩文（KS X 1001 音节 + 字母） | 2,949 | 2350 个常用音节 + 兼容字母 |
+| `european` | 欧洲综合（Latin Extended + Greek + Cyrillic） | 1,546 | 欧洲多语种快速选择 |
+
+- 原有 `latin`、`cjk_punct`、`kana`、`gb2312`、`gbk`、`cjk`、`all` 保持兼容。
+- **OCR 如实边界**：内置 PP-OCRv6 字典（18,708 字）覆盖中文、英文、数字、欧洲拉丁扩展、希腊字母与日文假名/汉字，但**不含韩文与西里尔字母**；韩文与西里尔可通过手写、AI 补全、模板预填与手动填字完成。界面 OCR 说明已同步标注。
 
 ## 一、0.6.0 改了什么（针对“大幅提高使用体验、精准度、UI”）
 
@@ -36,7 +61,7 @@
 
 | 需求 | 状态 | 实现 / 验证 |
 |---|---|---|
-| 中英文、数字及其他主流字体 | ✅ | 字符集含 GB2312（6,763 字）、GBK（21,886 字）、CJK、拉丁、标点、假名与自定义字符；导出 TTF/WOFF 使用纯 JS TrueType + GSUB 构建器 |
+| 中英文、数字及其他主流字体 | ✅ | 0.7.0 字符集含 GB2312 / GBK / CJK / 拉丁 / 拉丁扩展 / 西里尔 / 希腊 / 日文 JIS X 0208 / 韩文 KS X 1001 / 欧洲综合 / 自定义字符；导出 TTF/WOFF 使用纯 JS TrueType + GSUB 构建器 |
 | Android / iOS / Windows / macOS | ✅ Android / ✅ macOS（arm64 + x86_64）/ ⚠️ iOS 未签名构建 / ⚠️ Windows 便携版 | Android APK、macOS `.app`（Apple Silicon + Intel）与 iOS 未签名 IPA / Simulator 包均由 GitHub Actions macOS runner 编译；iOS 真机安装需用自有 Apple ID 重签；Windows x64 便携版已组装但未做真机验证 |
 | 数位板 / Apple Pencil / 安卓笔压感 | ✅ | 手写画布监听 Pointer Events 的 `pressure`（Apple Pencil / 安卓笔 / 数位板、鼠标无压感时平滑回退），压力驱动笔宽、笔锋与运笔速度系数；支持硬笔/毛笔/马克笔与笔画方向修正 |
 | 照片导入、识别为对应字体并形成字形 | ✅ | 网格 / 自动连通域切分；内置 PP-OCRv6 单字识别（离线 WASM）；低置信度高亮、筛选与逐格校对后自动矢量化描摹导入 |
@@ -147,7 +172,8 @@ xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk ip
 - `style.js`：多尺度 AdaIN + 局部交叉注意力 U-Net（128×128），按项目 `style_threshold`（0.35–0.65 钳制，UI 暴露 0.40–0.60）二值化上采样并描摹。
 - `ids.js`：完整 IDS 解析、位置感知部首选择与部件借用合成。
 - `geom.js` / `font.js`：轮廓布尔/仿射、TTF/WOFF 构建、GSUB `rand`/`calt`。
-- `charsets.js`：GB2312 / GBK / CJK / 拉丁 / 标点 / 假名字符集。
+- `charsets.js`：GB2312 / GBK / CJK / 拉丁 / 拉丁扩展 / 西里尔 / 希腊 / 日文 / 韩文 / 欧洲综合 / 标点 / 假名 / 自定义字符集（`scripts/gen_charsets_js.py` 从 `fontstudio/charsets.py` 生成）。
+- `i18n.js` / `i18n-data.js`：离线 DOM i18n 引擎（精确匹配 + `{0}` 模板 + MutationObserver 动态翻译 + `data-i18n`）与 576 条源串 × 7 语种词典；支持自定义语言 JSON。
 
 可选 Python 后端（`fontstudio/`）使用相同模型与预处理；`fontstudio/stylefill.py::_neural_threshold` 与 JS 端保持同一项目设置语义。
 
@@ -160,7 +186,18 @@ xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk ip
 | `INKFONT_RUNTIME` | 运行时目录（项目/上传/临时文件） |
 | `INKFONT_AI_BASE_URL` / `INKFONT_AI_API_KEY` / `INKFONT_AI_MODEL` | 可选外部字形生成模型端点（默认关闭） |
 
-## 七、测试与验证记录（0.6.0 实测）
+## 七、测试与验证记录（0.7.0 多语言实测 + 0.6.0 基线）
+
+### 0.7.0 多语言验收
+
+- **翻译数据完整性**：576 条源串 × 7 个目标语言（zh-TW / en / ko / es / fr / de / ru）逐条检查缺失 0 条。
+- **Playwright 离线 UI 验收**（Chromium，`?offline=1`，零页面错误）：初始加载、切换 zh-CN / zh-TW / en / ko / es / fr / de / ru、自定义语言创建 + 保存 + 刷新持久化；Service Worker 真断网后重载，中文标题「手写捕捉」与英文标题「Handwriting」均可显示，语言下拉 9 项（8 内置 + 自定义）正常。
+- **布局修复**：英文/韩文侧栏导航不拆词、目标字标签水平显示、`GB2312 · 0 / 7808 chars (0%)` 不再出现单字误译；截图覆盖 1440×960 桌面与 390×844 移动端。
+- **字符集计数核对**：13 个字符集 Python 与 `web/offline/charsets.js` 一致（见上表与 `fontstudio/charsets.py`）。
+- **后端回归**：`python3 -m pytest -q tests` → **22 passed, 1 warning**。
+- **尚未做**：0.7.0 的 Android / macOS / iOS / Windows 构建与 Release 尚未重跑（待确认后再走 GitHub Actions）。
+
+### 0.6.0 基线实测
 
 - **后端 pytest**：`python3 -m pytest -q tests` → **22 passed, 1 warning**（新增 `style_threshold` 持久化与 0.35–0.65 钳制测试）。
 - **模型/OCR 准确度审计**：见第一节“精准度专项审计”；模型与 OCR 文件未改动（`style_transfer.onnx` 2,372,542 字节、`rec.onnx` 21,234,383 字节）。

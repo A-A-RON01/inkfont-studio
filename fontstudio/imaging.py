@@ -90,7 +90,7 @@ def _first_text_char(text: str) -> str:
 def ocr_engine_info() -> dict:
     """Describe the local OCR engine (bundled PP-OCRv6 ONNX; Tesseract fallback)."""
     if _ocr_model() is not None:
-        return {"available": True, "engine": "PP-OCRv6 (ONNX，手写增强)", "langs": "中文/英文/数字/假名/符号", "bundled": True}
+        return {"available": True, "engine": "PP-OCRv6 (ONNX，手写增强)", "langs": "中文 / 英文 / 数字 / 欧洲拉丁扩展 / 希腊字母 / 日文假名（韩文与西里尔字母可手动填字）", "bundled": True}
     langs = _tesseract_langs()
     if langs:
         return {"available": True, "engine": "Tesseract", "langs": langs, "bundled": False}
